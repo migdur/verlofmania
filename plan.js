@@ -169,6 +169,31 @@ export function plan(y, periods, budget = y.available) {
   return chosen.sort((a, b) => (a.start < b.start ? -1 : 1));
 }
 
+// ---- het planbestand dat app en desktop delen via de Drive-map: plan-<Naam>-<Jaar>.json
+
+export const STATUSES = ["gepland", "aangevraagd", "goedgekeurd"];
+export const slug = (s) => String(s || "").replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "profiel";
+export const profileKey = (data) => `${slug(data.name)}-${data.year}`;
+export const planFile = (data) => `plan-${profileKey(data)}.json`;
+
+export function encodePlan(data, plan) {
+  const periodes = [...plan].sort((a, b) => (a.start < b.start ? -1 : 1))
+    .map((w) => ({ van: w.start, tot: w.end, verlofdagen: w.cost, status: STATUSES.includes(w.status) ? w.status : STATUSES[0] }));
+  return JSON.stringify({ profiel: data.name, jaar: data.year, periodes }, null, 2) + "\n";
+}
+
+export function decodePlan(text) {
+  // null als het bestand onleesbaar is; periodes met een ongeldige datum of kost vallen weg
+  try {
+    const iso = /^\d{4}-\d\d-\d\d$/;
+    return JSON.parse(text).periodes
+      .filter((x) => iso.test(x.van) && iso.test(x.tot) && x.van <= x.tot && Number.isInteger(x.verlofdagen) && x.verlofdagen > 0)
+      .map((x) => ({ start: x.van, end: x.tot, cost: x.verlofdagen, status: STATUSES.includes(x.status) ? x.status : STATUSES[0] }));
+  } catch {
+    return null;
+  }
+}
+
 export const STRATEGIES = [
   ["bridges", "Brugdagen", "Kort verlof met het hoogste rendement."],
   ["longest", "Langste vakantie", "Per aantal verlofdagen de langste periode."],

@@ -1,11 +1,18 @@
 // Verlofmania PWA: profielen in localStorage, dagen uit een Excel per profiel, voorstellen uit plan.js.
-import { MONTHS, STRATEGIES, WEEKDAYS, add, buildYear, day, key, label, length, ratio, readWorkbook, strategy, weekday } from "./plan.js";
+// Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat telefoons en desktop gelijk lopen.
+import {
+  MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, buildYear, day, decodePlan, encodePlan, key, label, length, planFile,
+  profileKey, ratio, readWorkbook, strategy, weekday,
+} from "./plan.js";
+import * as drive from "./drive.js";
 
 const STORE = "verlofmania";
 const $ = (id) => document.getElementById(id);
 
-let store = load(); // {current, profiles: {id: {name, data, warnings, plan: [window]}}}
-let kind = "bridges", selected = null, year = null, cache = {}, importInto = null;
+// {current, profiles: {id: {name, key, data, warnings, plan: [{start, end, cost, status}], updated, source: {id, modified}}}}
+// updated = tijdstip van de laatste planwijziging; de nieuwste kant wint bij het synchroniseren
+let store = load();
+let kind = "bridges", selected = null, year = null, cache = {}, syncing = false;
 
 function load() {
   try {
@@ -37,33 +44,40 @@ function confirmDialog(text, ok = "Ja", no = "Nee") {
   return new Promise((resolve) => $("confirm").addEventListener("close", () => resolve($("confirm").returnValue === "yes"), { once: true }));
 }
 
-// ---- Excel inladen
+// ---- Excel inladen (uit een bestand of uit Drive)
+
+async function workbook(buffer) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  return readWorkbook(wb);
+}
+
+function upsert({ data, warnings }, fallbackName) {
+  // Zelfde Naam en Jaar = zelfde profiel: een nieuwe versie van de Excel houdt het plan
+  const k = profileKey(data);
+  let id = Object.keys(store.profiles).find((i) => (store.profiles[i].key ?? profileKey(store.profiles[i].data)) === k);
+  if (!id) {
+    id = crypto.randomUUID();
+    store.profiles[id] = { name: data.name || fallbackName, plan: [], updated: null };
+  }
+  Object.assign(store.profiles[id], { key: k, data, warnings });
+  store.current ??= id;
+  return id;
+}
 
 async function importFile(file) {
   let result;
   try {
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(await file.arrayBuffer());
-    result = readWorkbook(wb);
+    result = await workbook(await file.arrayBuffer());
   } catch {
     return toast("Dit bestand kan ik niet lezen. Is het een .xlsx-bestand?");
   }
   if (result.errors.length) return showErrors(result.errors);
-  const { data, warnings } = result;
-  let id = importInto;
-  if (!id) {
-    id = crypto.randomUUID();
-    const name = data.name || file.name.replace(/\.xlsx$/i, "");
-    store.profiles[id] = { name, plan: [] };
-  }
-  const p = store.profiles[id];
-  if (p.data && p.data.year !== data.year) p.plan = []; // ander jaar: het oude plan klopt niet meer
-  p.data = data;
-  p.warnings = warnings;
-  store.current = id;
+  store.current = upsert(result, file.name.replace(/\.xlsx$/i, ""));
   save();
-  toast(`${p.name}: ${data.year} ingeladen`);
+  toast(`${profile().name}: ${result.data.year} ingeladen`);
   render();
+  if (drive.connected()) sync(false);
 }
 
 function showErrors(errors) {
@@ -71,12 +85,69 @@ function showErrors(errors) {
   $("confirm-text").innerHTML = "<b>De Excel bevat fouten, er is niets ingeladen:</b><br>" + errors.map(escape).join("<br>");
 }
 
-const escape = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const escape = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-function pickFile(into) {
-  importInto = into;
+function pickFile() {
   $("file").value = "";
   $("file").click();
+}
+
+// ---- synchroniseren met de Drive-map
+
+async function sync(interactive) {
+  if (!drive.enabled() || syncing) return;
+  syncing = true;
+  renderSync();
+  try {
+    if (!drive.connected()) {
+      if (!interactive) return;
+      await drive.signIn();
+    }
+    const files = await drive.list(), problems = [];
+    for (const f of files.filter(drive.isExcel)) {
+      const known = Object.values(store.profiles).find((p) => p.source?.id === f.id);
+      if (known?.source.modified === f.modifiedTime) continue;
+      let result;
+      try {
+        result = await workbook(await drive.download(f));
+      } catch {
+        result = { errors: ["geen leesbaar .xlsx-bestand"] };
+      }
+      if (result.errors.length) {
+        problems.push(`${f.name}: ${result.errors[0]}`);
+        continue;
+      }
+      store.profiles[upsert(result, f.name.replace(/\.xlsx$/i, ""))].source = { id: f.id, modified: f.modifiedTime };
+    }
+    for (const p of Object.values(store.profiles)) await syncPlan(p, files);
+    save();
+    if (problems.length) showErrors(problems);
+    else if (interactive) toast("Gesynchroniseerd met Google Drive");
+  } catch (e) {
+    toast(`Synchroniseren mislukt: ${e.message}`);
+  } finally {
+    syncing = false;
+    render();
+  }
+}
+
+async function syncPlan(p, files) {
+  const name = planFile(p.data), remote = files.find((f) => f.name === name);
+  if (remote && (!p.updated || remote.modifiedTime > p.updated)) {
+    const plan = decodePlan(new TextDecoder().decode(await drive.download(remote)));
+    if (plan) [p.plan, p.updated] = [plan, remote.modifiedTime];
+  } else if (p.updated && (!remote || p.updated > remote.modifiedTime)) {
+    p.updated = (await drive.upload(name, encodePlan(p.data, p.plan), p.updated, remote?.id)).modifiedTime;
+  }
+}
+
+function changed(p) {
+  // Elke planwijziging: tijdstip zetten, bewaren en (als we gekoppeld zijn) kort daarna naar Drive
+  p.updated = new Date().toISOString();
+  save();
+  render();
+  clearTimeout(changed.timer);
+  if (drive.connected()) changed.timer = setTimeout(() => sync(false), 1500);
 }
 
 // ---- tekenen
@@ -88,6 +159,8 @@ function render() {
   $("profile").hidden = !p;
   document.querySelectorAll(".pname").forEach((e) => (e.textContent = p ? p.name : ""));
   document.querySelectorAll("[data-needs-profile]").forEach((e) => (e.hidden = !p));
+  document.querySelectorAll("[data-needs-drive]").forEach((e) => (e.hidden = !drive.enabled()));
+  renderSync();
   $("empty").hidden = !!p;
   $("main").hidden = $("status").hidden = !p;
   if (!p) return;
@@ -101,6 +174,14 @@ function render() {
   renderList(p);
   $("calendar").innerHTML = MONTHS.map((_, m) => month(m, p)).join("");
   $("warnings").innerHTML = (p.warnings || []).map((w) => `<p>${escape(w)}</p>`).join("");
+}
+
+function renderSync() {
+  const b = $("sync");
+  b.classList.toggle("busy", syncing);
+  b.title = syncing ? "Bezig met synchroniseren…" : drive.connected() ? "Gekoppeld met Google Drive: tik om nu te synchroniseren"
+    : "Synchroniseren met Google Drive";
+  b.classList.toggle("on", drive.connected());
 }
 
 function renderSummary(p) {
@@ -119,15 +200,16 @@ function suggestions(p) {
 }
 
 function renderList(p) {
-  const rows = suggestions(p), planned = new Set(p.plan.map(key));
+  const rows = suggestions(p), planned = new Map(p.plan.map((w) => [key(w), w]));
   let html = rows.map((w) => {
-    const k = key(w), r = ratio(w), mine = planned.has(k);
+    const k = key(w), r = ratio(w), mine = planned.get(k);
     return `<article class="card ${mine ? "in-plan" : ""} ${k === selected ? "selected" : ""}" data-key="${k}">
       <div class="when">${day(w.start)} → ${day(w.end)}</div>
       <button class="toggle" data-toggle="${k}">${mine ? "✓ In plan" : "+ Plan"}</button>
       <div><b>${length(w)} dagen vrij</b> voor ${w.cost} verlofdag${w.cost > 1 ? "en" : ""}
         · <span class="ratio ${r >= 2 ? "good" : ""}">×${r.toFixed(1).replace(".", ",")}</span></div>
       <div class="names">${escape(label(year, w))}</div>
+      ${mine ? `<button class="state ${mine.status}" data-status="${k}" title="Tik om de status te wijzigen">${mine.status}</button>` : ""}
       ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, w)).join("")}</div>` : ""}
     </article>`;
   }).join("");
@@ -172,30 +254,33 @@ function toggle(k) {
   else {
     const clash = p.plan.find((x) => x.start <= w.end && w.start <= x.end);
     if (clash) return toast(`Overlapt met ${day(clash.start)} → ${day(clash.end)} in je plan`);
-    p.plan.push({ start: w.start, end: w.end, cost: w.cost });
+    p.plan.push({ start: w.start, end: w.end, cost: w.cost, status: STATUSES[0] });
   }
-  save();
-  render();
+  changed(p);
+}
+
+function cycleStatus(k) {
+  const w = profile().plan.find((x) => key(x) === k);
+  w.status = STATUSES[(STATUSES.indexOf(w.status) + 1) % STATUSES.length];
+  changed(profile());
 }
 
 const actions = {
-  new: () => pickFile(null),
-  reload: () => pickFile(store.current),
+  file: pickFile,
+  sync: () => sync(true),
   adopt: () => {
-    profile().plan = rows().map(({ start, end, cost }) => ({ start, end, cost }));
-    save();
+    profile().plan = rows().map(({ start, end, cost }) => ({ start, end, cost, status: STATUSES[0] }));
     toast("Jaarplan overgenomen als je plan");
-    render();
+    changed(profile());
   },
   clear: async () => {
-    if (await confirmDialog(`Het plan van ${profile().name} wissen?`)) {
+    if (await confirmDialog(`Het plan van ${profile().name} wissen? Ook op je andere toestellen, na het synchroniseren.`)) {
       profile().plan = [];
-      save();
-      render();
+      changed(profile());
     }
   },
   delete: async () => {
-    if (!(await confirmDialog(`Profiel ${profile().name} en zijn plan van dit toestel verwijderen? Je Excel blijft bestaan.`))) return;
+    if (!(await confirmDialog(`Profiel ${profile().name} van dit toestel verwijderen? De Excel en het plan in Drive blijven bestaan.`))) return;
     delete store.profiles[store.current];
     store.current = Object.keys(store.profiles)[0] || null;
     save();
@@ -204,7 +289,7 @@ const actions = {
 };
 
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-act], [data-kind], [data-toggle], .card");
+  const t = e.target.closest("[data-act], [data-kind], [data-toggle], [data-status], .card");
   if (!t) return;
   if (t.dataset.act) {
     $("menu").close();
@@ -214,6 +299,7 @@ document.addEventListener("click", (e) => {
     selected = null;
     render();
   } else if (t.dataset.toggle) toggle(t.dataset.toggle);
+  else if (t.dataset.status) cycleStatus(t.dataset.status);
   else {
     selected = selected === t.dataset.key ? null : t.dataset.key;
     render();
@@ -227,7 +313,10 @@ $("profile").addEventListener("change", (e) => {
   render();
 });
 $("file").addEventListener("change", (e) => e.target.files[0] && importFile(e.target.files[0]));
+// terug naar de app: nieuwe wijzigingen van de andere toestellen ophalen zolang de koppeling nog geldig is
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && sync(false));
 
+for (const p of Object.values(store.profiles)) for (const w of p.plan) w.status ??= STATUSES[0]; // plannen van vóór de statussen
 navigator.storage?.persist?.(); // vraag Android om de profielen niet op te ruimen bij plaatsgebrek
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 render();
