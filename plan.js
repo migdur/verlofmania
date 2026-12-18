@@ -114,6 +114,21 @@ export function label(y, w) {
   return names.join(", ");
 }
 
+export function requestDays(y, w) {
+  // De werkdagen in de periode: precies die vraag je aan als verlof
+  return y.work.filter((s) => s >= w.start && s <= w.end);
+}
+
+export function requestText(days) {
+  // "vr 16/07" of "ma 12/07 – vr 16/07, ma 19/07": aaneensluitende dagen als één reeks, een weekend ertussen splitst
+  const runs = [];
+  for (const s of days) {
+    if (runs.length && add(runs.at(-1)[1], 1) === s) runs.at(-1)[1] = s;
+    else runs.push([s, s]);
+  }
+  return runs.map(([a, b]) => (a === b ? day(a) : `${day(a)} – ${day(b)}`)).join(", ");
+}
+
 export function bridges(y, top = 40) {
   // Hoogste rendement eerst: korte aanvragen die feestdagen aan een weekend koppelen
   return y.windows.filter((w) => w.cost <= 5)

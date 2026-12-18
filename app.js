@@ -2,7 +2,7 @@
 // Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat telefoons en desktop gelijk lopen.
 import {
   MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, buildYear, day, decodePlan, encodePlan, key, label, length, planFile,
-  profileKey, ratio, readWorkbook, strategy, weekday,
+  profileKey, ratio, readWorkbook, requestDays, requestText, strategy, weekday,
 } from "./plan.js";
 import * as drive from "./drive.js";
 
@@ -208,6 +208,7 @@ function renderList(p) {
       <button class="toggle" data-toggle="${k}">${mine ? "✓ In plan" : "+ Plan"}</button>
       <div><b>${length(w)} dagen vrij</b> voor ${w.cost} verlofdag${w.cost > 1 ? "en" : ""}
         · <span class="ratio ${r >= 2 ? "good" : ""}">×${r.toFixed(1).replace(".", ",")}</span></div>
+      <div class="request"><b>Aanvragen:</b> ${requestText(requestDays(year, w))}</div>
       <div class="names">${escape(label(year, w))}</div>
       ${mine ? `<button class="state ${mine.status}" data-status="${k}" title="Tik om de status te wijzigen">${mine.status}</button>` : ""}
       ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, w)).join("")}</div>` : ""}
@@ -226,13 +227,16 @@ const months = (w) => [...new Set([+w.start.slice(5, 7) - 1, +w.end.slice(5, 7) 
 function month(m, p, current = rows().find((w) => key(w) === selected)) {
   const planned = new Set(p.plan.flatMap((w) => span(w)));
   const shown = new Set(current ? span(current) : []);
+  // stipje in de dagen die je moet aanvragen, van de getoonde periode en van je plan
+  const ask = new Set([...(current ? requestDays(year, current) : []), ...p.plan.flatMap((w) => requestDays(year, w))]);
   const first = `${year.year}-${String(m + 1).padStart(2, "0")}-01`;
   let cells = WEEKDAYS.map((d) => `<span class="wd">${d}</span>`).join("") + "<span></span>".repeat(weekday(first));
   for (let s = first; s.slice(5, 7) === first.slice(5, 7); s = add(s, 1)) {
     const cls = shown.has(s) ? "sel" : planned.has(s) ? "plan" : year.free.has(s) ? "free" : year.imposed.has(s) ? "imposed"
       : !year.workdays.includes(weekday(s)) ? "off" : "";
     const title = year.free.get(s) || year.imposed.get(s) || "";
-    cells += `<span class="d ${cls}" title="${escape(title)}">${+s.slice(8)}</span>`;
+    const tip = ask.has(s) ? "aanvragen" : title;
+    cells += `<span class="d ${cls}${ask.has(s) ? " ask" : ""}" title="${escape(tip)}">${+s.slice(8)}</span>`;
   }
   return `<div class="month"><h3>${MONTHS[m]}</h3><div class="grid">${cells}</div></div>`;
 }
