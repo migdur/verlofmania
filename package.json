@@ -1,0 +1,15 @@
+{
+  "name": "verlofmania",
+  "version": "1.0.0",
+  "description": "Verlof optimaliseren: PWA",
+  "scripts": {
+    "test": "node --test test/",
+    "excel": "node scripts/make-excel.mjs",
+    "vendor": "cp node_modules/exceljs/dist/exceljs.min.js vendor/"
+  },
+  "type": "module",
+  "devDependencies": {
+    "exceljs": "^4.4.0"
+  },
+  "private": true
+}

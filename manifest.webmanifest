@@ -1,0 +1,16 @@
+{
+  "name": "Verlofmania",
+  "short_name": "Verlof",
+  "description": "Plan je verlof zo dat je met zo weinig mogelijk verlofdagen zo lang mogelijk vrij bent.",
+  "lang": "nl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6fa",
+  "theme_color": "#1f5fbf",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
