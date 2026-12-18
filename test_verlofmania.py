@@ -188,6 +188,37 @@ def test_plan_ics():
     assert "DESCRIPTION:Aanvragen: ma 19/07 – vr 23/07\\, ma 26/07 – di 27/07\\n11 dagen vrij voor 7 verlofdagen" in ics.replace("\r\n ", "")
 
 
+def test_extern():
+    import extern
+    hol = extern.holidays_from_api([
+        {"date": "2027-07-25", "localName": "Santiago Apóstol", "name": "Saint James Day", "global": False},
+        {"date": "2027-08-15", "localName": "Asunción", "name": "Asunción", "global": True}])
+    assert hol == [{"date": "2027-07-25", "name": "Santiago Apóstol (Saint James Day)", "regional": True},
+                   {"date": "2027-08-15", "name": "Asunción", "regional": False}]
+    assert extern.holidays_in(hol, date(2027, 7, 16), date(2027, 7, 25)) == "zo 25/07 Santiago Apóstol (Saint James Day) (regio)"
+    events = extern.events_from_api([
+        {"summary": "Citytrip", "start": {"date": "2027-08-12"}, "end": {"date": "2027-08-17"}},   # hele dagen, einde exclusief
+        {"summary": "Trouw", "start": {"dateTime": "2027-07-17T14:00:00+02:00"}, "end": {"dateTime": "2027-07-18T01:00:00+02:00"}},
+        {"start": {"date": "2027-07-20"}, "end": {"date": "2027-07-21"}}])
+    assert events[0] == {"title": "Citytrip", "from": "2027-08-12", "to": "2027-08-16"}
+    assert [e["title"] for e in extern.events_in(events, date(2027, 7, 16), date(2027, 7, 25))] == ["Trouw", "(zonder titel)"]
+    assert extern.rclone_client("[verlofmania]\ntype = drive\nclient_id = abc.apps\nclient_secret = GOCSPX-x\n") == ("abc.apps", "GOCSPX-x")
+    assert extern.rclone_client("[verlofmania]\ntype = drive\n") == (None, None)
+    # bestemming: één keer ophalen per land en jaar, daarna uit het bestand
+    tmp = Path(tempfile.mkdtemp())
+    extern.CONFIG, extern.DEST_FILE = tmp, tmp / "bestemming.json"
+    calls = []
+    extern._json = lambda url, *a, **k: calls.append(url) or [{"date": "2027-08-15", "localName": "x", "name": "x", "global": True}]
+    assert extern.destination_holidays(2027) == []        # nog geen land gekozen
+    extern.set_destination("es")
+    assert extern.destination_holidays(2027, fetch=False) == [] and calls == []  # alleen wat al bewaard is
+    assert extern.destination() == "ES"
+    assert extern.destination_holidays(2027)[0]["date"] == "2027-08-15" and extern.destination_holidays(2027)
+    assert calls == ["https://date.nager.at/api/v3/PublicHolidays/2027/ES"]
+    text = extern.period_extras(extern.destination_holidays(2027), events, date(2027, 7, 16), date(2027, 8, 15))
+    assert text == " · [ES] zo 15/08 x · [agenda] za 17/07 Trouw, di 20/07 (zonder titel), do 12/08 Citytrip"
+
+
 def test_part_time():
     # vaste vrije woensdag: kost niets en is geen werkdag
     y = Year(30, {}, {date(2027, 7, 21): "opgelegd op een woensdag"}, 2027, workdays=[0, 1, 3, 4])
@@ -195,4 +226,4 @@ def test_part_time():
 
 
 if __name__ == "__main__":
-    test_parse_date(); test_read_profile_ugent(); test_read_profile_not_excel(); test_import_profile(); test_plan_file(); test_sync_with_fake_rclone(); test_adjust(); test_today_override(); test_sort_rows(); test_blocked(); test_together(); test_plan_ics(); test_part_time(); print("ok")
+    test_parse_date(); test_read_profile_ugent(); test_read_profile_not_excel(); test_import_profile(); test_plan_file(); test_sync_with_fake_rclone(); test_adjust(); test_today_override(); test_sort_rows(); test_blocked(); test_together(); test_plan_ics(); test_extern(); test_part_time(); print("ok")

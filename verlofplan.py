@@ -223,7 +223,8 @@ class Year:
 
 def profiles() -> list:
     """De Excel-bestanden in PROFILES, één per persoon per jaar"""
-    return sorted(p for p in PROFILES.glob("*.xlsx") if not p.name.startswith("~$"))  # ~$: slotbestand van een open Excel
+    # niet: het lege sjabloon, en het slotbestand (~$) van een open Excel
+    return sorted(p for p in PROFILES.glob("*.xlsx") if not p.name.startswith("~$") and not p.name.lower().startswith("sjabloon"))
 
 
 def import_profile(source: Path) -> tuple:

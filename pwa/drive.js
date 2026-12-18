@@ -16,7 +16,8 @@ const clients = {};
 export const enabled = () => !!CLIENT_ID;
 const valid = (scope) => !!tokens[scope] && Date.now() < tokens[scope].expires;
 export const connected = () => valid(SCOPE);
-export const isExcel = (f) => (f.mimeType === SHEET || f.name.toLowerCase().endsWith(".xlsx")) && !f.name.startsWith("~$");
+// een Excel in de map is een profiel, behalve het lege sjabloon en het slotbestand (~$) van een open Excel
+export const isExcel = (f) => (f.mimeType === SHEET || f.name.toLowerCase().endsWith(".xlsx")) && !/^(~\$|sjabloon)/i.test(f.name);
 
 function requestToken(scope) {
   // Alleen vanuit een tik: Google opent een venster om (opnieuw) toegang te geven

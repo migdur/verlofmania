@@ -6,6 +6,7 @@ Leest dezelfde Excel als de Verlofmania-app (https://migdur.github.io/verlofmani
 Enter/spatie zet een periode in je plan, a neemt een heel jaarplan over, t wisselt de status (gepland/aangevraagd/goedgekeurd).
 Een periode uit je plan pas je aan met [ (+ dag ervoor), { (− eerste dag), } (− laatste dag) en ] (+ dag erna).
 Samen vrij zoekt periodes met het andere profiel van hetzelfde jaar (spatie plant voor jullie allebei); x zet je plan in een .ics.
+b kiest een bestemming (feestdagen daar), g leest je Google Agenda in; beide blijven op deze computer.
 Excels en plannen lopen via rclone gelijk met de Google Drive-map van de app (bij het starten, na elke wijziging, en met r).
 """
 import sys
@@ -18,10 +19,11 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, ScrollableContainer, Vertical
-from textual.widgets import DataTable, Footer, Header, OptionList, Static
+from textual.widgets import DataTable, Footer, Header, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import extern  # noqa: E402
 from verlofplan import (MONTHS, PROFILES, SORTS, STATUSES, STRATEGIES, Window, adjust_in_plan, day, open_excel,  # noqa: E402
                         export_ics, plan_together, profiles, read_plan, read_profile, request_text, sort_rows, strategy,
                         sync, today, together, together_ratio, write_plan)
@@ -41,6 +43,8 @@ class Verlofmania(App):
     .section-title { color: $accent; text-style: bold; }
     #status-bar { height: 3; background: $primary; color: $text; content-align: center middle; }
     #status-bar.error { background: red; }
+    #dest-input { display: none; }
+    #dest-input.shown { display: block; }
     """
     BINDINGS = [
         Binding("q", "quit", "Stoppen"),
@@ -52,6 +56,9 @@ class Verlofmania(App):
         Binding("t", "cycle_status", "Status"),
         Binding("o", "cycle_sort", "Sorteren"),
         Binding("x", "export", "Naar agenda (.ics)"),
+        Binding("b", "destination", "Bestemming"),
+        Binding("g", "agenda", "Agenda inlezen"),
+        Binding("escape", "close_input", "Sluiten", show=False),
         Binding("left_square_bracket", "adjust('start', 1)", "+ dag ervoor"),
         Binding("left_curly_bracket", "adjust('start', -1)", "− eerste dag"),
         Binding("right_curly_bracket", "adjust('end', -1)", "− laatste dag"),
@@ -69,6 +76,7 @@ class Verlofmania(App):
         self.kind = "bridges"
         self.sort = ""  # zie SORTS; "" = de volgorde van de strategie
         self.partner = None  # (Excel, Year) van het andere profiel met hetzelfde jaar, voor Samen vrij
+        self.holidays, self.events = [], []  # feestdagen op de bestemming en agenda-afspraken van dit jaar (extern.py)
         self.costs = {}  # Samen vrij: periode -> (verlofdagen jij, verlofdagen partner)
 
     def compose(self) -> ComposeResult:
@@ -82,9 +90,10 @@ class Verlofmania(App):
                 yield Static("", id="list-title", classes="section-title")
                 yield DataTable(id="suggestions", cursor_type="row", zebra_stripes=True)
                 yield Static("Kalender: [green]feestdag/UGent vrij[/] [dark_orange]opgelegd verlof[/] "
-                             "[on #1f5fbf] je plan [/] [black on #ffd700] geselecteerd [/] [black on #ffd700]•[/] aanvragen [reverse bold] vandaag [/] [dim]voorbij[/] [strike red]geblokkeerd[/]", classes="section-title")
+                             "[on #1f5fbf] je plan [/] [black on #ffd700] geselecteerd [/] [black on #ffd700]•[/] aanvragen [reverse bold] vandaag [/] [dim]voorbij[/] [strike red]geblokkeerd[/] [overline]afspraak[/]", classes="section-title")
                 with ScrollableContainer(id="cal-scroll"):
                     yield Static(id="calendar")
+        yield Input(placeholder="Bestemming: landcode of naam (bv. ES of Spain), leeg = geen; Enter kiest, Esc sluit", id="dest-input")
         yield Static("", id="status-bar")
         yield Footer()
 
@@ -103,6 +112,8 @@ class Verlofmania(App):
         else:
             self.year, errors, warnings, name = read_profile(self.profile)
             self.plan, self.status, self.adjusted = read_plan(self.year) if self.year else ([], {}, set())
+            if self.year:  # alleen wat al bewaard is: laden wacht niet op het internet
+                self.holidays, self.events = extern.destination_holidays(self.year.year, fetch=False), extern.agenda_events(self.year.year)
             for other in found:  # Samen vrij: het eerste andere profiel met hetzelfde jaar
                 partner = read_profile(other)[0] if other != self.profile and self.year else None
                 if partner and partner.year == self.year.year:
@@ -150,7 +161,7 @@ class Verlofmania(App):
                 both = self.both_planned(w)
                 table.add_row(("● " if both else "  ") + day(w.start), day(w.end), f"{w.length} d", f"{ca}+{cb}",
                               Text(f"×{together_ratio(w):.1f}", "bold green" if together_ratio(w) >= 2.5 else "green"),
-                              f"jij: {you} · {self.partner[1].name or 'partner'}: {them}", self.year.label(w))
+                              f"jij: {you} · {self.partner[1].name or 'partner'}: {them}", self.year.label(w) + self.extras(w))
             self.refresh_view()
             return
         for w in self.rows:
@@ -158,7 +169,7 @@ class Verlofmania(App):
             state = f"[{self.status.get(w, STATUSES[0])}{', aangepast' if w in self.adjusted else ''}] " if w in self.plan else ""
             table.add_row(mark + day(w.start), day(w.end), f"{w.length} d", str(w.cost),
                           Text(f"×{w.ratio:.1f}", "bold green" if w.ratio >= 2.5 else "green" if w.ratio >= 2 else ""),
-                          request_text(self.year.request_days(w)), state + self.year.label(w))
+                          request_text(self.year.request_days(w)), state + self.year.label(w) + self.extras(w))
         if kind.startswith("plan"):
             table.add_row("", "Totaal", f"{sum(w.length for w in self.rows)} d", str(sum(w.cost for w in self.rows)), "", "", "")
         self.refresh_view()
@@ -203,6 +214,8 @@ class Verlofmania(App):
                             continue
                         style = ("green" if d in self.year.free else "dark_orange" if d in self.year.imposed
                                  else "dim" if d.weekday() not in self.year.workdays else "")
+                        if any(date.fromisoformat(e["from"]) <= d <= date.fromisoformat(e["to"]) for e in self.events):
+                            style += " overline"  # afspraak in je agenda
                         if d in self.year.blocked:
                             style += " strike red"  # geblokkeerd: geen verlof mogelijk
                         if d in planned:
@@ -297,6 +310,56 @@ class Verlofmania(App):
         row = self.query_one("#suggestions", DataTable).cursor_row
         self.show(self.kind)
         self.query_one("#suggestions", DataTable).move_cursor(row=row)
+
+    def extras(self, w) -> str:
+        return extern.period_extras(self.holidays, self.events, w.start, w.end)
+
+    def action_destination(self):
+        box = self.query_one("#dest-input", Input)
+        box.value = extern.destination()
+        box.add_class("shown")
+        box.focus()
+
+    def action_close_input(self):
+        self.query_one("#dest-input", Input).remove_class("shown")
+        self.query_one("#suggestions", DataTable).focus()
+
+    def on_input_submitted(self, event: Input.Submitted):
+        self.action_close_input()
+        self.set_destination(event.value.strip())
+
+    @work(thread=True, group="extern")
+    def set_destination(self, wanted: str):
+        try:
+            if wanted:
+                match = [cc for cc, name in extern.countries() if wanted.lower() in (cc.lower(), name.lower())] or \
+                        [cc for cc, name in extern.countries() if name.lower().startswith(wanted.lower())]
+                if not match:
+                    self.call_from_thread(self.notify, f"Land '{wanted}' niet gevonden", severity="warning")
+                    return
+                extern.set_destination(match[0])
+                extern.destination_holidays(self.year.year)
+            else:
+                extern.set_destination("")
+        except OSError as e:
+            self.call_from_thread(self.notify, f"Feestdagen ophalen lukt niet: {e}", severity="warning")
+        self.call_from_thread(self.load)
+        self.call_from_thread(self.notify, f"Bestemming: {extern.destination() or 'geen'}")
+
+    def action_agenda(self):
+        if self.year:
+            self.notify("Agenda inlezen… (de eerste keer opent je browser voor toestemming)")
+            self.read_agenda()
+
+    @work(thread=True, group="extern")
+    def read_agenda(self):
+        try:
+            events = extern.read_agenda(self.year.year)
+        except RuntimeError as e:
+            self.call_from_thread(self.notify, f"Agenda inlezen mislukt: {e}", severity="warning", timeout=10)
+            return
+        self.call_from_thread(self.load)
+        self.call_from_thread(self.notify, f"{len(events)} afspraken ingelezen (blijven op deze computer)")
 
     def action_export(self):
         if not self.year or not self.plan:

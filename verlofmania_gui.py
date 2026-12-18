@@ -3,6 +3,7 @@
 Verlofmania GUI - Dezelfde verlofplanner als verlofmania, in een venster in plaats van de terminal.
 Leest dezelfde profiel-Excels (~/.config/verlofmania/profielen) en plannen, dus je plan is in beide hetzelfde;
 Synchroniseren (ook bij het starten en na elke wijziging) houdt ze via rclone gelijk met de Google Drive-map van de app.
+Bestemming (feestdagen daar) en Agenda inlezen (Google Agenda) blijven op deze computer.
 """
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from pathlib import Path
 from tkinter import filedialog, font, messagebox, ttk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import extern  # noqa: E402
 from verlofplan import (DRIVE, EDITS, MONTHS, PROFILES, SORTS, STATUSES, STRATEGIES, WEEKDAYS, Window,  # noqa: E402
                         adjust_in_plan, day, export_ics, import_profile, open_excel, plan_together, profiles, read_plan,
                         read_profile, request_text, sort_rows, strategy, sync, today, together, together_ratio, write_plan)
@@ -57,10 +59,19 @@ class VerlofGui(tk.Tk):
         ttk.Label(sorting, text="Sorteren").pack(side="left")
         self.sort = ""  # zie SORTS; "" = de volgorde van de strategie
         self.partner, self.costs = None, {}  # Samen vrij: (Excel, Year) van het andere profiel met hetzelfde jaar; periode -> verlofdagen
+        self.holidays, self.events, self.countries = [], [], []  # bestemming, agenda (extern.py), landenlijst
         self.sorts = ttk.Combobox(sorting, state="readonly", values=[t for _, t in SORTS], font=(FONT, SIZE), width=16)
         self.sorts.current(0)
         self.sorts.pack(side="left", padx=(8, 0), fill="x", expand=True)
         self.sorts.bind("<<ComboboxSelected>>", lambda e: self.set_sort(SORTS[self.sorts.current()][0]))
+        place = ttk.Frame(left)
+        place.pack(fill="x", pady=(6, 0))
+        ttk.Label(place, text="Bestemming").pack(side="left")
+        self.dest = ttk.Combobox(place, state="readonly", font=(FONT, SIZE), width=16, values=["Geen"])
+        self.dest.set(extern.destination() or "Geen")
+        self.dest.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        self.dest.bind("<<ComboboxSelected>>", lambda e: self.set_destination())
+        self.background(extern.countries, self.got_countries)  # landenlijst op de achtergrond
         self.hint = ttk.Label(left, wraplength=380, foreground="grey30")
         self.hint.pack(anchor="w", pady=(4, 12))
         self.info = ttk.Label(left, wraplength=380, justify="left")
@@ -72,7 +83,7 @@ class VerlofGui(tk.Tk):
             "alles daarboven wint tijd dankzij weekends, feestdagen en opgelegde dagen.")).pack(anchor="w")
         for text, command in [("In/uit mijn plan", self.toggle), ("Status wisselen", self.cycle_status),
                               ("Jaarplan overnemen", self.adopt), ("Plan wissen", self.clear), ("Excel openen", self.edit),
-                              ("Naar agenda (.ics)", self.export), ("Synchroniseren", lambda: self.start_sync(reload=True)),
+                              ("Naar agenda (.ics)", self.export), ("Agenda inlezen", self.read_agenda), ("Synchroniseren", lambda: self.start_sync(reload=True)),
                               ("Google Drive openen", lambda: subprocess.Popen(["xdg-open", DRIVE])),
                               ("Excel inladen…", self.import_excel)]:
             ttk.Button(left, text=text, command=command).pack(fill="x", pady=2)
@@ -103,7 +114,7 @@ class VerlofGui(tk.Tk):
         for color, text in [(FREE, "vrij (feestdag, werkgever)"), (IMPOSED, "opgelegd verlof"), (PLAN, "mijn plan"), (SELECTED, "geselecteerd")]:
             tk.Label(legend, bg=color, width=2).pack(side="left", padx=(8, 2))
             ttk.Label(legend, text=text).pack(side="left")
-        ttk.Label(legend, text="   ● = aanvragen   ▢ = vandaag   lichter = voorbij   rood kruis = geblokkeerd").pack(side="left")
+        ttk.Label(legend, text="   ● = aanvragen   ▢ = vandaag   lichter = voorbij   rood kruis = geblokkeerd   paarse lijn = afspraak").pack(side="left")
         self.canvas = tk.Canvas(right, height=3 * 9 * ROW + 20, bg="white", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True, pady=4)
         self.status = tk.Label(self, anchor="center", bg=PLAN, fg="white", font=(FONT, SIZE), pady=6)
@@ -123,6 +134,8 @@ class VerlofGui(tk.Tk):
         else:
             self.year, errors, warnings, name = read_profile(self.profile)
             self.plan, self.states, self.adjusted = read_plan(self.year) if self.year else ([], {}, set())
+            if self.year:  # alleen wat al bewaard is: laden wacht niet op het internet
+                self.holidays, self.events = extern.destination_holidays(self.year.year, fetch=False), extern.agenda_events(self.year.year)
             for other in self.found:  # Samen vrij: het eerste andere profiel met hetzelfde jaar
                 partner = read_profile(other)[0] if other != self.profile and self.year else None
                 if partner and partner.year == self.year.year:
@@ -178,14 +191,14 @@ class VerlofGui(tk.Tk):
                 them = request_text(self.partner[1].request_days(w)) if cb else "al vrij"
                 self.table.insert("", "end", iid=str(i), tags=("plan",) if both else (), values=(
                     ("● " if both else "") + day(w.start), day(w.end), f"{w.length} d", f"{ca}+{cb}", f"×{together_ratio(w):.1f}",
-                    f"jij: {you} · {self.partner[1].name or 'partner'}: {them}", self.year.label(w)))
+                    f"jij: {you} · {self.partner[1].name or 'partner'}: {them}", self.year.label(w) + self.extras(w)))
             self.draw()
             return
         for i, w in enumerate(self.rows):
             self.table.insert("", "end", iid=str(i), tags=("plan",) if w in self.plan else (),
                               values=(("● " if w in self.plan else "") + day(w.start), day(w.end), f"{w.length} d", w.cost,
                                       f"×{w.ratio:.1f}", request_text(self.year.request_days(w)),
-                                      (f"[{self.states.get(w, STATUSES[0])}{', aangepast' if w in self.adjusted else ''}] " if w in self.plan else "") + self.year.label(w)))
+                                      (f"[{self.states.get(w, STATUSES[0])}{', aangepast' if w in self.adjusted else ''}] " if w in self.plan else "") + self.year.label(w) + self.extras(w)))
         if kind.startswith("plan"):
             self.table.insert("", "end", iid="total", tags=("total",), values=(
                 "", "Totaal", f"{sum(w.length for w in self.rows)} d", sum(w.cost for w in self.rows), "", "", ""))
@@ -226,6 +239,8 @@ class VerlofGui(tk.Tk):
                               font=(FONT, SIZE - 1, "bold") if d == now else (FONT, SIZE - 1))
                 if d in ask:
                     c.create_oval(x + CELL - 10, y + 4, x + CELL - 4, y + 10, fill="white" if ink == "white" else ink, outline="")
+                if any(date.fromisoformat(e["from"]) <= d <= date.fromisoformat(e["to"]) for e in self.events):
+                    c.create_line(x + 3, y + ROW - 2, x + CELL - 3, y + ROW - 2, fill="#8e44ad", width=3)  # afspraak
                 if d in self.year.blocked:  # geblokkeerd: rood kruis door de dag
                     c.create_line(x + 4, y + 4, x + CELL - 4, y + ROW - 4, fill="#c62828", width=2)
                     c.create_line(x + 4, y + ROW - 4, x + CELL - 4, y + 4, fill="#c62828", width=2)
@@ -317,6 +332,68 @@ class VerlofGui(tk.Tk):
         if row and self.table.exists(row[0]):
             self.table.selection_set(row[0])
         self.start_sync(reload=False)  # meteen naar Drive, zodat de app het ziet
+
+    def background(self, work, then):
+        """work() in een thread, daarna then(resultaat of fout) in de hoofdthread (Tk mag alleen daar)"""
+        result = []
+
+        def run():
+            try:
+                result.append(work())
+            except (OSError, RuntimeError) as e:
+                result.append(e)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+
+        def check():
+            if thread.is_alive():
+                self.after(200, check)
+            else:
+                then(result[0])
+
+        self.after(200, check)
+
+    def got_countries(self, result):
+        if isinstance(result, Exception):
+            return  # offline: alleen de huidige keuze
+        self.countries = result
+        self.dest.config(values=["Geen"] + [f"{name} ({cc})" for cc, name in result])
+        cc = extern.destination()
+        self.dest.set(next((f"{name} ({c})" for c, name in result if c == cc), cc or "Geen"))
+
+    def set_destination(self):
+        choice = self.dest.get()
+        cc = choice[-3:-1] if choice.endswith(")") else ""
+        extern.set_destination(cc)
+        if not cc or not self.year:
+            self.load()
+            return
+        self.sync_label.config(text=f"Feestdagen van {choice} ophalen…", foreground="grey30")
+        self.background(lambda: extern.destination_holidays(self.year.year), self.got_holidays)
+
+    def got_holidays(self, result):
+        if isinstance(result, Exception):
+            self.sync_label.config(text=f"Feestdagen ophalen lukt niet: {result}", foreground="red")
+        else:
+            self.sync_label.config(text=f"Bestemming {extern.destination()}: {len(result)} feestdagen", foreground="grey30")
+        self.load()
+
+    def read_agenda(self):
+        if not self.year:
+            return
+        self.sync_label.config(text="Agenda inlezen… (de eerste keer opent je browser voor toestemming)", foreground="grey30")
+        self.background(lambda: extern.read_agenda(self.year.year), self.got_agenda)
+
+    def got_agenda(self, result):
+        if isinstance(result, Exception):
+            self.sync_label.config(text=f"Agenda inlezen mislukt: {result}", foreground="red")
+            return
+        self.sync_label.config(text=f"{len(result)} afspraken ingelezen (blijven op deze computer)", foreground="grey30")
+        self.load()
+
+    def extras(self, w) -> str:
+        return extern.period_extras(self.holidays, self.events, w.start, w.end)
 
     def start_sync(self, reload: bool):
         # rclone in een thread; Tk zelf alleen vanuit de hoofdthread, dus het resultaat wordt opgepikt met after()
