@@ -66,3 +66,13 @@ test("planbestand: heen en terug, en hetzelfde formaat als de desktop", async ()
 });
 
 const SAMPLE = '{"profiel": "Miguel", "jaar": 2027, "periodes": [{"van": "2027-11-27", "tot": "2027-12-31", "verlofdagen": 20, "status": "goedgekeurd"}]}';
+
+test("aan te vragen dagen", async () => {
+  const { buildYear, requestDays, requestText } = await import("../plan.js");
+  const y = buildYear({ year: 2027, budget: 38, workdays: [0, 1, 2, 3, 4], days: [{ from: "2027-05-06", to: "2027-05-06", kind: "vrij", name: "Hemelvaart" }] });
+  // za 1/5 t/m zo 16/5: do 6/5 is vrij, dus 9 werkdagen in drie reeksen
+  const days = requestDays(y, { start: "2027-05-01", end: "2027-05-16", cost: 9 });
+  assert.equal(days.length, 9);
+  assert.equal(requestText(days), "ma 03/05 – wo 05/05, vr 07/05, ma 10/05 – vr 14/05");
+  assert.equal(requestText(["2027-07-16"]), "vr 16/07");
+});

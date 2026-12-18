@@ -1,13 +1,18 @@
 :root {
   --bg: #f4f6fa; --card: #ffffff; --text: #1b2330; --muted: #5d6878; --line: #dde3ec;
   --accent: #1f5fbf; --accent-text: #ffffff; --free: #2e9e4f; --imposed: #e8892b; --off: #e3e7ee;
-  --plan: #1f5fbf; --sel: #ffd700; --good: #1d7f3c; --danger: #c62828;
+  --plan: #1f5fbf; --sel: #ffd700; --good: #1d7f3c; --danger: #c62828; --link: #1f5fbf;
 }
+/* donker: volgt de telefoon, tenzij in het menu Licht of Donker gekozen is (data-theme op <html>) */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #12161d; --card: #1b212b; --text: #e6eaf0; --muted: #9aa5b5; --line: #2c3442;
-    --off: #2a313c; --good: #5bd17f;
+    --off: #2a313c; --good: #5bd17f; --link: #8ab4ff;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #12161d; --card: #1b212b; --text: #e6eaf0; --muted: #9aa5b5; --line: #2c3442;
+  --off: #2a313c; --good: #5bd17f; --link: #8ab4ff;
 }
 * { box-sizing: border-box; }
 body {
@@ -55,7 +60,7 @@ h2 { margin-top: 8px; }
 .card .names { color: var(--muted); font-size: .9rem; grid-column: 1 / -1; }
 .card .toggle {
   grid-row: 1 / 3; grid-column: 2; align-self: center; padding: 8px 12px; border-radius: 8px;
-  border: 1px solid var(--accent); background: none; color: var(--accent); cursor: pointer; white-space: nowrap;
+  border: 1px solid var(--link); background: none; color: var(--link); cursor: pointer; white-space: nowrap;
 }
 .card.in-plan .toggle { background: var(--accent); color: var(--accent-text); }
 .card .mini { grid-column: 1 / -1; margin-top: 8px; }
@@ -69,7 +74,7 @@ h2 { margin-top: 8px; }
 .month h3 { margin: 0 0 4px; font-size: .95rem; text-align: center; text-transform: capitalize; }
 .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; font-size: .85rem; }
 .grid .wd { color: var(--muted); font-size: .75rem; }
-.grid .d { padding: 3px 0; border-radius: 4px; }
+.grid .d { padding: 3px 0; border-radius: 4px; position: relative; }
 .off { background: var(--off); }
 .free { background: var(--free); color: #fff; }
 .imposed { background: var(--imposed); color: #fff; }
@@ -103,3 +108,12 @@ dialog::backdrop { background: #0007; }
 }
 .card .state.aangevraagd { background: var(--imposed); color: #fff; }
 .card .state.goedgekeurd { background: var(--free); color: #fff; }
+.card .request { grid-column: 1 / -1; font-size: .92rem; }
+/* dag die je moet aanvragen: zelfde kleur als de periode, met een stip rechtsboven */
+.d.ask::after, .legend i.ask::after {
+  content: ""; position: absolute; top: 2px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+}
+.legend i { position: relative; }
+.legend i.ask { color: #1b2330; }
+.menu .theme { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 2px; }
+.menu .theme select { padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
