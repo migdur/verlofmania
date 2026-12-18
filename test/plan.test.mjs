@@ -76,3 +76,19 @@ test("aan te vragen dagen", async () => {
   assert.equal(requestText(days), "ma 03/05 – wo 05/05, vr 07/05, ma 10/05 – vr 14/05");
   assert.equal(requestText(["2027-07-16"]), "vr 16/07");
 });
+
+test("een periode uit het plan aanpassen", async () => {
+  const { adjust, buildYear, decodePlan, encodePlan, length, requestDays } = await import("../plan.js");
+  const y = buildYear({ year: 2027, budget: 38, workdays: [0, 1, 2, 3, 4], days: [{ from: "2027-07-21", to: "2027-07-21", kind: "vrij", name: "21 juli" }] });
+  const w = { start: "2027-07-17", end: "2027-07-25", cost: 4 };          // ma 19 - vr 23/7 zonder 21/7
+  assert.deepEqual(adjust(y, w, "end", 1), { start: "2027-07-17", end: "2027-07-26", cost: 5 });   // + ma 26/7, geen weekend erna
+  assert.deepEqual(adjust(y, w, "start", 1), { start: "2027-07-16", end: "2027-07-25", cost: 5 }); // + vr 16/7 (do 15/7 is een werkdag)
+  const shorter = adjust(y, w, "start", -1);                                // - ma 19/7: begint op di 20/7
+  assert.deepEqual(shorter, { start: "2027-07-20", end: "2027-07-25", cost: 3 });
+  assert.equal(requestDays(y, shorter).length, shorter.cost);
+  assert.equal(adjust(y, { start: "2027-07-16", end: "2027-07-18", cost: 1 }, "end", -1), null); // minstens 1 dag
+  assert.equal(adjust(y, { start: "2027-01-01", end: "2027-01-04", cost: 1 }, "start", 1), null); // niet voor 1/1
+  const back = decodePlan(encodePlan({ name: "x", year: 2027 }, [{ ...shorter, status: "gepland", adjusted: true }, { ...w, status: "gepland" }]));
+  assert.deepEqual(back.map((x) => !!x.adjusted), [false, true]);
+  assert.equal(length(shorter), 6);
+});
