@@ -2,6 +2,7 @@
 Verlofplan - Het inlezen van de verlof-Excel (zelfde sjabloon als de app) en de optimalisatie van verlof; gedeeld door verlofmania en verlofmania-gui.
 """
 import json
+import os
 import re
 import shutil
 import threading
@@ -9,7 +10,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -96,21 +97,21 @@ def read_profile(path: Path) -> tuple:
     workdays = sorted({WEEKDAYS.index(n[:2]) if n[:2] in WEEKDAYS else -1 for n in names if n})
     if not workdays or -1 in workdays:
         errors.append("Profiel: 'Werkdagen' zijn afkortingen zoals: ma di wo do vr.")
-    free, imposed = {}, {}
+    free, imposed, blocked = {}, {}, {}
     for r in sorted({r for (r, c) in dagen if r > 1 and c in (1, 3)}):
         start, until = parse_date(dagen.get((r, 1))), dagen.get((r, 2))
         end = start if text(until) == "" else parse_date(until)
         kind = text(dagen.get((r, 3))).lower()
         if not start or not end or end < start:
             errors.append(f"Dagen, rij {r}: datum niet begrepen (gebruik bv. 19/03/{year or 2027}).")
-        elif kind not in ("vrij", "opgelegd"):
-            errors.append(f"Dagen, rij {r}: 'Soort' moet 'vrij' of 'opgelegd' zijn.")
+        elif kind not in ("vrij", "opgelegd", "geblokkeerd"):
+            errors.append(f"Dagen, rij {r}: 'Soort' moet 'vrij', 'opgelegd' of 'geblokkeerd' zijn.")
         else:
             if year not in (start.year, end.year):
                 warnings.append(f"Dagen, rij {r}: valt niet in {year} en telt niet mee.")
             for n in range((end - start).days + 1):
-                (free if kind == "vrij" else imposed)[start + timedelta(n)] = text(dagen.get((r, 4))) or kind
-    y = None if errors else Year(budget, free, imposed, year, workdays, fields.get("naam", ""))
+                {"vrij": free, "opgelegd": imposed, "geblokkeerd": blocked}[kind][start + timedelta(n)] = text(dagen.get((r, 4))) or kind
+    y = None if errors else Year(budget, free, imposed, year, workdays, fields.get("naam", ""), blocked)
     return y, errors, warnings, fields.get("naam") or path.stem
 
 
@@ -130,14 +131,22 @@ class Window:
 
 
 class Year:
-    def __init__(self, budget: int, free: dict, imposed: dict, year: int, workdays=(0, 1, 2, 3, 4), name: str = ""):
+    def __init__(self, budget: int, free: dict, imposed: dict, year: int, workdays=(0, 1, 2, 3, 4), name: str = "", blocked=None):
         self.budget, self.free, self.year, self.workdays, self.name = budget, free, year, workdays, name
         # opgelegd verlof op een vrije dag of buiten je werkdagen kost niets (21/7 valt in de Gentse Feesten)
         self.imposed = {d: n for d, n in imposed.items() if d.weekday() in workdays and d not in free and d.year == year}
         self.days = [date(year, 1, 1) + timedelta(n) for n in range((date(year, 12, 31) - date(year, 1, 1)).days + 1)]
         self.work = [d for d in self.days if d.weekday() in workdays and d not in free and d not in self.imposed]
+        work = set(self.work)
+        # geblokkeerd: een werkdag waarop je geen verlof kan nemen; geen enkele periode mag die aanvragen
+        self.blocked = {d: n for d, n in (blocked or {}).items() if d in work}
         # shortcut: periodes stoppen op 1/1 en 31/12, ook als de kerstvakantie doorloopt in het andere jaar
-        self.windows = [self.window_at(i, k) for i in range(len(self.work)) for k in range(1, MAX_COST + 1) if i + k <= len(self.work)]
+        self.windows = []
+        for i in range(len(self.work)):
+            for k in range(1, MAX_COST + 1):
+                if i + k > len(self.work) or self.work[i + k - 1] in self.blocked:
+                    break
+                self.windows.append(self.window_at(i, k))
 
     def window_at(self, i: int, k: int) -> Window:
         """De periode rond k werkdagen vanaf werkdag nummer i, met de vrije dagen ervoor en erna"""
@@ -214,7 +223,8 @@ class Year:
 
 def profiles() -> list:
     """De Excel-bestanden in PROFILES, één per persoon per jaar"""
-    return sorted(p for p in PROFILES.glob("*.xlsx") if not p.name.startswith("~$"))  # ~$: slotbestand van een open Excel
+    # niet: het lege sjabloon, en het slotbestand (~$) van een open Excel
+    return sorted(p for p in PROFILES.glob("*.xlsx") if not p.name.startswith("~$") and not p.name.lower().startswith("sjabloon"))
 
 
 def import_profile(source: Path) -> tuple:
@@ -234,6 +244,11 @@ def open_excel(profile):
     PROFILES.mkdir(parents=True, exist_ok=True)
     cmd = ["localc", str(profile)] if profile else ["xdg-open", str(PROFILES)]
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def today() -> date:
+    """Vandaag, of VERLOFMANIA_VANDAAG=2027-05-12 om de kalender van een ander moment te bekijken (testen)"""
+    return date.fromisoformat(os.environ["VERLOFMANIA_VANDAAG"]) if os.environ.get("VERLOFMANIA_VANDAAG") else date.today()
 
 
 def slug(name: str) -> str:
@@ -313,6 +328,9 @@ def adjust_in_plan(y: Year, plan: list, status: dict, adjusted: set, w: Window, 
     new = y.adjust(w, edge, delta)
     if not new:
         return None, "Een periode heeft minstens 1 verlofdag" if delta < 0 else "Verder kan niet: einde van het jaar"
+    blocked = [d for d in y.request_days(new) if d in y.blocked]
+    if blocked:
+        return None, f"Dat kan niet: {day(blocked[0])} is geblokkeerd ({y.blocked[blocked[0]]})"
     clash = [p for p in plan if p != w and p.start <= new.end and new.start <= p.end]
     if clash:
         return None, f"Dan overlapt het met {day(clash[0].start)} → {day(clash[0].end)} in je plan"
@@ -321,6 +339,99 @@ def adjust_in_plan(y: Year, plan: list, status: dict, adjusted: set, w: Window, 
     adjusted.discard(w)
     adjusted.add(new)
     return new, ""
+
+
+SORTS = [("", "Standaard"), ("rendement-af", "Rendement ↓"), ("rendement-op", "Rendement ↑"), ("datum-op", "Datum ↑"), ("datum-af", "Datum ↓")]
+
+
+def sort_rows(rows: list, mode: str) -> list:
+    """Zoals sortRows() in de app: "" laat de volgorde van de strategie; bij gelijke waarde de vroegste periode eerst"""
+    if mode.startswith("rendement"):
+        return sorted(rows, key=lambda w: (-w.ratio if mode.endswith("af") else w.ratio, w.start, w.end))
+    if mode.startswith("datum"):
+        return sorted(rows, key=lambda w: (w.start, w.end), reverse=mode.endswith("af"))
+    return list(rows)
+
+
+def together(a: Year, b: Year, top: int = 40) -> list:
+    """Zoals together() in de app: [(periode, verlofdagen a, verlofdagen b)] waarin beiden vrij zijn, max. 5 elk,
+    gerangschikt op samen-rendement (vrije dagen per persoon per verlofdag)."""
+    if a.year != b.year:
+        return []
+    aw, bw = set(a.work), set(b.work)
+    days = [d for d in a.days if d in aw or d in bw]  # dagen waarop minstens één van beiden werkt
+    out = []
+    for i in range(len(days)):
+        ca = cb = 0
+        for k in range(1, MAX_COST + 1):
+            if i + k > len(days):
+                break
+            d = days[i + k - 1]
+            if d in a.blocked or d in b.blocked:
+                break
+            ca, cb = ca + (d in aw), cb + (d in bw)
+            if ca > 5 or cb > 5:
+                break
+            start = days[i - 1] + timedelta(1) if i else a.days[0]
+            end = days[i + k] - timedelta(1) if i + k < len(days) else a.days[-1]
+            out.append((Window(start, end, ca + cb), ca, cb))
+    out.sort(key=lambda t: (-together_ratio(t[0]), -t[0].length, t[0].start))
+    return out[:top]
+
+
+def together_ratio(w: Window) -> float:
+    return 2 * w.length / w.cost
+
+
+def plan_together(people: list, w: Window) -> str:
+    """'+ Beiden plannen' van de app: people = [(Year, plan, status, adjusted, verlofdagen)], bijgewerkt in place.
+    Wie niets hoeft aan te vragen, krijgt niets in zijn plan. Staat het al bij allebei: eruit. Geeft '' of een melding."""
+    people = [p for p in people if p[4]]
+    entries = [Window(w.start, w.end, p[4]) for p in people]
+    if all(e in p[1] for p, e in zip(people, entries)):
+        for (_, plan, status, adjusted, _), e in zip(people, entries):
+            plan.remove(e)
+            status.pop(e, None)
+            adjusted.discard(e)
+        return ""
+    for (y, plan, *_), e in zip(people, entries):
+        clash = [p for p in plan if p != e and p.start <= e.end and e.start <= p.end]
+        if clash:
+            return f"{y.name or 'Je partner'} heeft al {day(clash[0].start)} → {day(clash[0].end)} in het plan"
+    for (_, plan, *_), e in zip(people, entries):
+        if e not in plan:
+            plan.append(e)
+    return ""
+
+
+def plan_ics(y: Year, plan: list, status: dict, adjusted: set, stamp: str = "") -> str:
+    """Zoals planIcs() in de app: het plan als agenda (.ics), één hele-dag-evenement per periode"""
+    def esc(t):
+        return t.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+    def fold(line):  # shortcut: telt tekens, geen bytes (zoals in de app)
+        return "\r\n ".join(line[i:i + 60] for i in range(0, len(line), 60)) or line
+
+    stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Verlofmania//NL", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"]
+    for w in sorted(plan, key=lambda w: w.start):
+        state = status.get(w, STATUSES[0]) + (", aangepast" if w in adjusted else "")
+        days = f"{w.length} dagen vrij voor {w.cost} verlofdag{'en' if w.cost > 1 else ''}"
+        description = f"Aanvragen: {request_text(y.request_days(w))}\n{days}"
+        lines += ["BEGIN:VEVENT", f"UID:{w.start:%Y%m%d}-{w.end:%Y%m%d}-{slug(y.name)}@verlofmania", f"DTSTAMP:{stamp}",
+                  f"DTSTART;VALUE=DATE:{w.start:%Y%m%d}", f"DTEND;VALUE=DATE:{w.end + timedelta(1):%Y%m%d}",
+                  f"SUMMARY:{esc(f'Verlof {y.name} ({state})')}", f"DESCRIPTION:{esc(description)}",
+                  "TRANSP:TRANSPARENT", "END:VEVENT"]
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(fold(l) for l in lines) + "\r\n"
+
+
+def export_ics(y: Year, plan: list, status: dict, adjusted: set) -> Path:
+    """Bewaart het plan als .ics in Downloads; openen zet het in je agenda"""
+    folder = Path.home() / "Downloads"
+    target = (folder if folder.is_dir() else Path.home()) / f"verlof-{slug(y.name)}-{y.year}.ics"
+    target.write_text(plan_ics(y, plan, status, adjusted), newline="")
+    return target
 
 
 def request_text(days: list) -> str:
@@ -352,5 +463,6 @@ STRATEGIES = [
     ("plan4", "Jaarplan: 4 periodes", "een vakantie per seizoen"),
     ("plan6", "Jaarplan: 6 periodes", "om de 2 maanden er even tussenuit"),
     ("plan10", "Jaarplan: 10 periodes", "alle bruggen pakken + enkele langere"),
+    ("together", "Samen vrij", "periodes waarin jullie allebei vrij zijn, met zo weinig mogelijk verlofdagen samen"),
     ("mine", "Mijn plan", "wat je hebt gekozen (Enter haalt eruit)"),
 ]

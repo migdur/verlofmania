@@ -38,7 +38,11 @@
     <section id="main" hidden>
       <div id="summary" class="summary"></div>
       <nav id="chips" class="chips" aria-label="Strategie"></nav>
-      <p id="hint" class="hint"></p>
+      <div class="listbar">
+        <p id="hint" class="hint"></p>
+        <select id="partner" class="partner" aria-label="Samen met" hidden></select>
+        <label class="sort">Sorteren <select id="sort"></select></label>
+      </div>
       <div class="cols">
         <div id="list" class="list"></div>
         <div>
@@ -46,6 +50,8 @@
             <span><i class="free"></i>vrij</span><span><i class="imposed"></i>opgelegd</span>
             <span><i class="plan"></i>mijn plan</span><span><i class="sel"></i>geselecteerd</span>
             <span><i class="sel ask"></i>aanvragen</span>
+            <span><i class="blocked"></i>geblokkeerd</span><span><i class="event"></i>afspraak</span>
+            <span><i class="today"></i>vandaag</span><span><i class="free past"></i>voorbij</span>
           </div>
           <div id="calendar" class="calendar"></div>
         </div>
@@ -74,7 +80,12 @@
           <option value="dark">Donker</option>
         </select>
       </label>
+      <label class="theme">Bestemming
+        <select id="dest" aria-label="Bestemming (feestdagen daar)"></select>
+      </label>
       <button type="button" data-act="sync" data-needs-drive>Synchroniseren met Google Drive</button>
+      <button type="button" data-act="agenda" data-needs-drive data-needs-profile>Agenda inlezen (Google Agenda)</button>
+      <button type="button" data-act="ics" data-needs-profile>Mijn plan naar agenda (.ics)</button>
       <button type="button" data-act="file">Excel uit een bestand inladen</button>
       <a href="sjabloon-2027.xlsx" download class="button">Leeg Excel-sjabloon downloaden</a>
       <button type="button" data-act="clear" data-needs-profile>Mijn plan wissen</button>

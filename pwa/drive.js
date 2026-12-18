@@ -4,26 +4,30 @@
 export const CLIENT_ID = "48841500305-6gt9hhki00ves5r4murfkgf3cs0vbarv.apps.googleusercontent.com"; // OAuth-client (Webapplicatie), zie README; leeg = geen Drive-koppeling
 export const FOLDER = "1cZ1x3jQVIe7w2URHUoTyeQ8NYEE0VLWs"; // de map Verlofmania
 const SCOPE = "https://www.googleapis.com/auth/drive"; // de app moet ook Excels lezen die hij niet zelf aanmaakte
+const CALENDAR = "https://www.googleapis.com/auth/calendar.readonly"; // apart gevraagd, pas bij Agenda inlezen
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const SHEET = "application/vnd.google-apps.spreadsheet";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-let token = null, expires = 0, client = null;
+const tokens = {}; // per scope: {token, expires}
+const clients = {};
 
 export const enabled = () => !!CLIENT_ID;
-export const connected = () => !!token && Date.now() < expires;
-export const isExcel = (f) => (f.mimeType === SHEET || f.name.toLowerCase().endsWith(".xlsx")) && !f.name.startsWith("~$");
+const valid = (scope) => !!tokens[scope] && Date.now() < tokens[scope].expires;
+export const connected = () => valid(SCOPE);
+// een Excel in de map is een profiel, behalve het lege sjabloon en het slotbestand (~$) van een open Excel
+export const isExcel = (f) => (f.mimeType === SHEET || f.name.toLowerCase().endsWith(".xlsx")) && !/^(~\$|sjabloon)/i.test(f.name);
 
-export function signIn() {
+function requestToken(scope) {
   // Alleen vanuit een tik: Google opent een venster om (opnieuw) toegang te geven
   return new Promise((resolve, reject) => {
     if (!window.google?.accounts?.oauth2) return reject(new Error("geen verbinding met Google"));
-    client ??= google.accounts.oauth2.initTokenClient({ client_id: CLIENT_ID, scope: SCOPE, callback: () => {} });
+    const client = (clients[scope] ??= google.accounts.oauth2.initTokenClient({ client_id: CLIENT_ID, scope, callback: () => {} }));
     client.callback = (r) => {
       if (r.error) return reject(new Error(r.error));
-      token = r.access_token;
-      expires = Date.now() + (r.expires_in - 60) * 1000;
+      if (!google.accounts.oauth2.hasGrantedAllScopes(r, scope)) return reject(new Error("geen toestemming gegeven"));
+      tokens[scope] = { token: r.access_token, expires: Date.now() + (r.expires_in - 60) * 1000 };
       resolve();
     };
     client.error_callback = (e) => reject(new Error(e.type === "popup_closed" ? "aanmelden afgebroken" : e.type || "aanmelden mislukt"));
@@ -31,12 +35,15 @@ export function signIn() {
   });
 }
 
-async function call(url, options = {}) {
-  const r = await fetch(url, { ...options, headers: { Authorization: `Bearer ${token}`, ...options.headers } });
+export const signIn = () => requestToken(SCOPE);
+
+async function call(url, options = {}, scope = SCOPE) {
+  const r = await fetch(url, { ...options, headers: { Authorization: `Bearer ${tokens[scope]?.token}`, ...options.headers } });
   if (r.status === 401) {
-    token = null;
-    throw new Error("opnieuw aanmelden nodig, tik nog eens op Synchroniseren");
+    delete tokens[scope];
+    throw new Error("opnieuw aanmelden nodig, tik nog eens");
   }
+  if (r.status === 403 && scope === CALENDAR) throw new Error("de Google Calendar API staat nog niet aan in het Google Cloud-project");
   if (!r.ok) throw new Error(r.status === 404 ? "map niet gevonden of niet met jou gedeeld" : `Drive gaf fout ${r.status}`);
   return r;
 }
@@ -63,4 +70,20 @@ export async function upload(name, text, modifiedTime, id) {
   const r = await call(`${UPLOAD}/files${id ? `/${id}` : ""}?uploadType=multipart&supportsAllDrives=true&fields=id,modifiedTime`,
     { method: id ? "PATCH" : "POST", body });
   return r.json();
+}
+
+export async function calendarEvents(year) {
+  // Je afspraken van dat jaar uit je hoofdagenda, alleen lezen; elke keer vanuit een tik (toestemming voor de agenda)
+  if (!valid(CALENDAR)) await requestToken(CALENDAR);
+  const params = new URLSearchParams({
+    timeMin: `${year}-01-01T00:00:00Z`, timeMax: `${year + 1}-01-01T00:00:00Z`, singleEvents: "true", maxResults: "2500",
+    fields: "items(summary,start,end)",
+  });
+  const r = await call(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`, {}, CALENDAR);
+  const before = (d) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  return ((await r.json()).items || []).map((e) => ({
+    title: e.summary || "(zonder titel)",
+    from: (e.start.date || e.start.dateTime).slice(0, 10),
+    to: e.end.date ? before(e.end.date) : e.end.dateTime.slice(0, 10), // een hele-dagafspraak eindigt de dag erna
+  }));
 }
