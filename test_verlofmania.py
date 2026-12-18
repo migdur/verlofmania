@@ -1,0 +1,118 @@
+import os
+import shutil
+import tempfile
+from datetime import date
+from pathlib import Path
+
+import verlofplan
+from verlofplan import Window, Year, decode_plan, request_text, import_profile, parse_date, read_plan, read_profile, slug, sync, write_plan
+
+UGENT = Path(__file__).with_name("ugent-2027.xlsx")  # UGent 2027 zoals in de app, met Naam "Voorbeeld"
+
+
+def test_parse_date():
+    assert parse_date(46465.0) == date(2027, 3, 19)
+    assert parse_date("19/03/2027") == date(2027, 3, 19)
+    assert parse_date("2027-3-9") == date(2027, 3, 9)
+    assert parse_date("31/02/2027") is None
+    assert parse_date("morgen") is None
+
+
+def test_read_profile_ugent():
+    y, errors, warnings, name = read_profile(UGENT)
+    assert (errors, warnings, name) == ([], [], "Voorbeeld")
+    assert y.budget == 38 and y.available == 38 - 5
+    assert y.free[date(2027, 3, 19)].startswith("Dies Natalis")
+    assert y.work[-1] == date(2027, 12, 24)  # 27-31/12 compensatieverlof
+    # Hemelvaart do 6/5 + opgelegde brug vr 7/5: ma 3/5 t/m wo 5/5 nemen = za 1/5 t/m zo 9/5
+    assert Window(date(2027, 5, 1), date(2027, 5, 9), 3) in y.windows
+    assert y.bridges()[0] == Window(date(2027, 7, 16), date(2027, 7, 25), 1)
+    # do 6/5 t/m ma 17/5: Hemelvaart, opgelegde brug, weekends en Pinkstermaandag; aanvragen ma 10/5 - vr 14/5
+    w = Window(date(2027, 5, 6), date(2027, 5, 17), 5)
+    assert request_text(y.request_days(w)) == "ma 10/05 – vr 14/05"
+    assert all(len(y.request_days(x)) == x.cost for x in y.windows[:500])
+    plan = y.plan(4)  # zelfde uitkomst als de app (plan.js)
+    assert sum(w.length for w in plan) == 73 and sum(w.cost for w in plan) == 33
+    assert all(a.end < b.start for a, b in zip(plan, plan[1:]))
+    assert sum(w.length for w in y.plan(6)) >= 73
+
+
+def test_read_profile_not_excel():
+    bad = Path(tempfile.mkdtemp()) / "geen-excel.xlsx"
+    bad.write_text("dit is geen zip")
+    y, errors, _, _ = read_profile(bad)
+    assert y is None and "geen leesbaar" in errors[0]
+
+
+def test_import_profile():
+    tmp = Path(tempfile.mkdtemp())
+    verlofplan.PROFILES = tmp / "profielen"
+    download = tmp / "Voorbeeld-2027 (1).xlsx"  # zo bewaart een browser een tweede download
+    shutil.copyfile(UGENT, download)
+    target, errors = import_profile(download)
+    assert errors == [] and target == tmp / "profielen" / "Voorbeeld-2027.xlsx" and target.read_bytes() == UGENT.read_bytes()
+    bad = tmp / "kapot.xlsx"
+    bad.write_text("geen excel")
+    assert import_profile(bad)[0] is None and list((tmp / "profielen").iterdir()) == [target]
+
+
+# dezelfde tekst staat in de test van de app (pwa/test/plan.test.mjs)
+SAMPLE = '{"profiel": "Miguel", "jaar": 2027, "periodes": [{"van": "2027-11-27", "tot": "2027-12-31", "verlofdagen": 20, "status": "goedgekeurd"}]}'
+
+
+def test_plan_file():
+    assert slug("Zoë De Smet") == "Zo-De-Smet" and slug("") == "profiel"  # zoals slug() in plan.js
+    w = Window(date(2027, 11, 27), date(2027, 12, 31), 20)
+    assert decode_plan(SAMPLE) == ([w], {w: "goedgekeurd"}, set())
+    verlofplan.PROFILES = Path(tempfile.mkdtemp())
+    y, *_ = read_profile(UGENT)
+    assert read_plan(y) == ([], {}, set())
+    first = Window(date(2027, 7, 16), date(2027, 7, 25), 1)
+    write_plan(y, [w, first], {w: "aangevraagd"})
+    assert (verlofplan.PROFILES / "plan-Voorbeeld-2027.json").exists()
+    assert read_plan(y) == ([first, w], {first: "gepland", w: "aangevraagd"}, set())
+    # een periode die de app als aangepast markeerde, blijft dat na opslaan op de desktop
+    plan_text = verlofplan.plan_file(y).read_text().replace('"status": "aangevraagd"', '"status": "aangevraagd", "aangepast": true')
+    verlofplan.plan_file(y).write_text(plan_text)
+    plan, status, adjusted = read_plan(y)
+    assert adjusted == {w}
+    write_plan(y, plan, status, adjusted)
+    assert read_plan(y)[2] == {w} and '"aangepast": true' in verlofplan.plan_file(y).read_text()
+
+
+def test_sync_with_fake_rclone():
+    tmp = Path(tempfile.mkdtemp())
+    verlofplan.PROFILES = tmp / "profielen"
+    log = tmp / "calls"
+    fake = tmp / "bin" / "rclone"
+    fake.parent.mkdir()
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    fake.chmod(0o755)
+    path = os.environ["PATH"]
+    os.environ["PATH"] = f"{fake.parent}:{path}"
+    try:
+        assert sync() == ""
+        pull, push = log.read_text().splitlines()
+        assert pull.startswith(f"copy verlofmania: {tmp}/profielen --update") and "--include *.xlsx --include plan-*.json" in pull
+        assert push.startswith(f"copy {tmp}/profielen verlofmania: --update") and "*.xlsx" not in push  # Excels gaan nooit terug
+        assert "--drive-" not in pull  # anders hangt rclone een {code} aan de remote-naam
+        fake.write_text('#!/bin/sh\necho "failed to create oauth client: empty token found" >&2\nexit 1\n')
+        assert "nog niet aangemeld" in sync()
+        fake.write_text('#!/bin/sh\necho "Error 403: ... disabled.\n  , accessNotConfigured" >&2\nexit 1\n')
+        assert "Drive API staat nog niet aan" in sync()
+        fake.write_text('#!/bin/sh\necho "Failed to copy: quota exceeded" >&2\nexit 1\n')
+        assert sync() == "Synchroniseren mislukt: Failed to copy: quota exceeded"
+        os.environ["PATH"] = "/nonexistent"
+        assert "niet geïnstalleerd" in sync()
+    finally:
+        os.environ["PATH"] = path
+
+
+def test_part_time():
+    # vaste vrije woensdag: kost niets en is geen werkdag
+    y = Year(30, {}, {date(2027, 7, 21): "opgelegd op een woensdag"}, 2027, workdays=[0, 1, 3, 4])
+    assert not any(d.weekday() == 2 for d in y.work) and y.available == 30
+
+
+if __name__ == "__main__":
+    test_parse_date(); test_read_profile_ugent(); test_read_profile_not_excel(); test_import_profile(); test_plan_file(); test_sync_with_fake_rclone(); test_part_time(); print("ok")
