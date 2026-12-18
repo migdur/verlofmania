@@ -4,6 +4,7 @@ Verlofmania - Plan je verlof zo dat je met zo weinig mogelijk verlofdagen zo lan
 Leest dezelfde Excel als de Verlofmania-app (https://migdur.github.io/verlofmania/): elke .xlsx in
 ~/.config/verlofmania/profielen is een profiel (p wisselt, e opent de Excel). Kies links een strategie,
 Enter/spatie zet een periode in je plan, a neemt een heel jaarplan over, t wisselt de status (gepland/aangevraagd/goedgekeurd).
+Een periode uit je plan pas je aan met [ (+ dag ervoor), { (− eerste dag), } (− laatste dag) en ] (+ dag erna).
 Excels en plannen lopen via rclone gelijk met de Google Drive-map van de app (bij het starten, na elke wijziging, en met r).
 """
 import sys
@@ -20,8 +21,8 @@ from textual.widgets import DataTable, Footer, Header, OptionList, Static
 from textual.widgets.option_list import Option
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verlofplan import (MONTHS, PROFILES, STATUSES, STRATEGIES, day, open_excel, profiles,  # noqa: E402
-                        read_plan, read_profile, request_text, strategy, sync, write_plan)
+from verlofplan import (MONTHS, PROFILES, STATUSES, STRATEGIES, adjust_in_plan, day, open_excel,  # noqa: E402
+                        profiles, read_plan, read_profile, request_text, strategy, sync, write_plan)
 
 
 class Verlofmania(App):
@@ -47,6 +48,10 @@ class Verlofmania(App):
         Binding("p", "next_profile", "Volgend profiel"),
         Binding("e", "edit", "Excel openen"),
         Binding("t", "cycle_status", "Status"),
+        Binding("left_square_bracket", "adjust('start', 1)", "+ dag ervoor"),
+        Binding("left_curly_bracket", "adjust('start', -1)", "− eerste dag"),
+        Binding("right_curly_bracket", "adjust('end', -1)", "− laatste dag"),
+        Binding("right_square_bracket", "adjust('end', 1)", "+ dag erna"),
         Binding("r", "sync", "Synchroniseren"),
         Binding("tab", "focus_next", "Wissel paneel", show=False),
     ]
@@ -222,6 +227,20 @@ class Verlofmania(App):
         row = self.query_one("#suggestions", DataTable).cursor_row
         self.show(self.kind)
         self.query_one("#suggestions", DataTable).move_cursor(row=row)
+
+    def action_adjust(self, edge: str, delta: int):
+        w = self.selected()
+        if w not in self.plan:
+            self.notify("Kies een periode uit je plan (Mijn plan)", severity="warning")
+            return
+        new, message = adjust_in_plan(self.year, self.plan, self.status, self.adjusted, w, edge, delta)
+        if message:
+            self.notify(message, severity="warning")
+            return
+        row = self.query_one("#suggestions", DataTable).cursor_row
+        self.save_plan()
+        self.show(self.kind)
+        self.query_one("#suggestions", DataTable).move_cursor(row=self.rows.index(new) if new in self.rows else row)
 
     def save_plan(self):
         write_plan(self.year, self.plan, self.status, self.adjusted)

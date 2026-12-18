@@ -137,14 +137,23 @@ class Year:
         self.days = [date(year, 1, 1) + timedelta(n) for n in range((date(year, 12, 31) - date(year, 1, 1)).days + 1)]
         self.work = [d for d in self.days if d.weekday() in workdays and d not in free and d not in self.imposed]
         # shortcut: periodes stoppen op 1/1 en 31/12, ook als de kerstvakantie doorloopt in het andere jaar
-        self.windows = []
-        for i in range(len(self.work)):
-            for k in range(1, MAX_COST + 1):
-                if i + k > len(self.work):
-                    break
-                start = self.work[i - 1] + timedelta(1) if i else self.days[0]
-                end = self.work[i + k] - timedelta(1) if i + k < len(self.work) else self.days[-1]
-                self.windows.append(Window(start, end, k))
+        self.windows = [self.window_at(i, k) for i in range(len(self.work)) for k in range(1, MAX_COST + 1) if i + k <= len(self.work)]
+
+    def window_at(self, i: int, k: int) -> Window:
+        """De periode rond k werkdagen vanaf werkdag nummer i, met de vrije dagen ervoor en erna"""
+        start = self.work[i - 1] + timedelta(1) if i else self.days[0]
+        end = self.work[i + k] - timedelta(1) if i + k < len(self.work) else self.days[-1]
+        return Window(start, end, k)
+
+    def adjust(self, w: Window, edge: str, delta: int):
+        """Zoals adjust() in de app: een werkdag erbij (1) of eraf (-1) aan 'start' of 'end'; None als dat niet kan"""
+        days = self.request_days(w)
+        if not days:
+            return None
+        i, k = self.work.index(days[0]), len(days) + delta
+        if edge == "start":
+            i -= delta
+        return self.window_at(i, k) if k >= 1 and i >= 0 and i + k <= len(self.work) else None
 
     @property
     def available(self) -> int:
@@ -293,6 +302,25 @@ def sync() -> str:
                             "'rclone config delete verlofmania' en 'rclone config create verlofmania drive client_id=…' (zie README)")
                 return f"Synchroniseren mislukt: {last[-160:]}"
     return ""
+
+
+EDITS = [("start", 1, "+ dag ervoor"), ("start", -1, "− eerste dag"), ("end", -1, "− laatste dag"), ("end", 1, "+ dag erna")]
+
+
+def adjust_in_plan(y: Year, plan: list, status: dict, adjusted: set, w: Window, edge: str, delta: int) -> tuple:
+    """Past periode w uit het plan aan, zoals de knoppen in de app; plan, status en adjusted worden bijgewerkt.
+    Geeft (nieuwe periode, '') of (None, melding waarom het niet kan)."""
+    new = y.adjust(w, edge, delta)
+    if not new:
+        return None, "Een periode heeft minstens 1 verlofdag" if delta < 0 else "Verder kan niet: einde van het jaar"
+    clash = [p for p in plan if p != w and p.start <= new.end and new.start <= p.end]
+    if clash:
+        return None, f"Dan overlapt het met {day(clash[0].start)} → {day(clash[0].end)} in je plan"
+    plan[plan.index(w)] = new
+    status[new] = status.pop(w, STATUSES[0])
+    adjusted.discard(w)
+    adjusted.add(new)
+    return new, ""
 
 
 def request_text(days: list) -> str:
