@@ -316,7 +316,12 @@ $("file").addEventListener("change", (e) => e.target.files[0] && importFile(e.ta
 // terug naar de app: nieuwe wijzigingen van de andere toestellen ophalen zolang de koppeling nog geldig is
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && sync(false));
 
-for (const p of Object.values(store.profiles)) for (const w of p.plan) w.status ??= STATUSES[0]; // plannen van vóór de statussen
+for (const p of Object.values(store.profiles)) {
+  // plannen van vóór de synchronisatie: status geven, en een tijdstip zodat de eerste sync ze niet overschrijft met Drive
+  for (const w of p.plan) w.status ??= STATUSES[0];
+  if (p.plan.length && !p.updated) p.updated = new Date().toISOString();
+}
+save();
 navigator.storage?.persist?.(); // vraag Android om de profielen niet op te ruimen bij plaatsgebrek
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 render();
