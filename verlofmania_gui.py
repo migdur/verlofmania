@@ -13,8 +13,9 @@ from pathlib import Path
 from tkinter import filedialog, font, messagebox, ttk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verlofplan import (DRIVE, MONTHS, PROFILES, STATUSES, STRATEGIES, WEEKDAYS, day, import_profile,  # noqa: E402
-                        open_excel, profiles, read_plan, read_profile, request_text, strategy, sync, write_plan)
+from verlofplan import (DRIVE, EDITS, MONTHS, PROFILES, STATUSES, STRATEGIES, WEEKDAYS, adjust_in_plan, day,  # noqa: E402
+                        import_profile, open_excel, profiles, read_plan, read_profile, request_text, strategy, sync,
+                        write_plan)
 
 FREE, IMPOSED, WEEKEND, PLAN, SELECTED = "#2e9e4f", "#e8892b", "#d0d0d0", "#1f5fbf", "#ffd700"
 CELL, ROW = 40, 30
@@ -60,6 +61,13 @@ class VerlofGui(tk.Tk):
                               ("Google Drive openen", lambda: subprocess.Popen(["xdg-open", DRIVE])),
                               ("Excel inladen…", self.import_excel)]:
             ttk.Button(left, text=text, command=command).pack(fill="x", pady=2)
+            if text == "Status wisselen":  # de periode uit je plan aanpassen, zoals in de app
+                edit = ttk.Frame(left)
+                edit.pack(fill="x", pady=2)
+                for n, (edge, delta, label) in enumerate(EDITS):
+                    ttk.Button(edit, text=label, command=lambda e=edge, d=delta: self.adjust(e, d)).grid(
+                        row=n // 2, column=n % 2, sticky="ew", padx=(0, 2) if n % 2 == 0 else (2, 0), pady=1)
+                edit.columnconfigure((0, 1), weight=1)
 
         right = ttk.Frame(self, padding=8)
         right.pack(side="left", fill="both", expand=True)
@@ -195,6 +203,19 @@ class VerlofGui(tk.Tk):
             return
         self.states[w] = STATUSES[(STATUSES.index(self.states.get(w, STATUSES[0])) + 1) % len(STATUSES)]
         self.save_plan()
+
+    def adjust(self, edge: str, delta: int):
+        w = self.selected()
+        if w not in self.plan:
+            self.status_bar_warning("Kies een periode uit je plan (Mijn plan) om ze aan te passen")
+            return
+        new, message = adjust_in_plan(self.year, self.plan, self.states, self.adjusted, w, edge, delta)
+        if message:
+            self.status_bar_warning(message)
+            return
+        self.save_plan()
+        if new in self.rows:
+            self.table.selection_set(str(self.rows.index(new)))
 
     def adopt(self):
         if self.year and self.kind.startswith("plan"):

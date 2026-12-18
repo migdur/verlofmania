@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 import verlofplan
-from verlofplan import Window, Year, decode_plan, request_text, import_profile, parse_date, read_plan, read_profile, slug, sync, write_plan
+from verlofplan import Window, Year, adjust_in_plan, decode_plan, request_text, import_profile, parse_date, read_plan, read_profile, slug, sync, write_plan
 
 UGENT = Path(__file__).with_name("ugent-2027.xlsx")  # UGent 2027 zoals in de app, met Naam "Voorbeeld"
 
@@ -108,6 +108,24 @@ def test_sync_with_fake_rclone():
         os.environ["PATH"] = path
 
 
+def test_adjust():
+    # dezelfde gevallen als de test van adjust() in de app
+    y = Year(38, {date(2027, 7, 21): "21 juli"}, {}, 2027)
+    w = Window(date(2027, 7, 17), date(2027, 7, 25), 4)  # ma 19 - vr 23/7 zonder 21/7
+    assert y.adjust(w, "end", 1) == Window(date(2027, 7, 17), date(2027, 7, 26), 5)
+    assert y.adjust(w, "start", 1) == Window(date(2027, 7, 16), date(2027, 7, 25), 5)
+    assert y.adjust(w, "start", -1) == Window(date(2027, 7, 20), date(2027, 7, 25), 3)
+    assert y.adjust(Window(date(2027, 7, 16), date(2027, 7, 18), 1), "end", -1) is None
+    assert y.adjust(Window(date(2027, 1, 1), date(2027, 1, 4), 1), "start", 1) is None
+    # in een plan: status en aangepast gaan mee, overlap wordt geweigerd
+    other = Window(date(2027, 7, 27), date(2027, 7, 27), 1)
+    plan, status, adjusted = [w, other], {w: "aangevraagd"}, set()
+    new, message = adjust_in_plan(y, plan, status, adjusted, w, "end", 1)
+    assert message == "" and plan == [new, other] and status == {new: "aangevraagd"} and adjusted == {new}
+    assert adjust_in_plan(y, plan, status, adjusted, new, "end", 1) == (None, "Dan overlapt het met di 27/07 → di 27/07 in je plan")
+    assert plan == [new, other]
+
+
 def test_part_time():
     # vaste vrije woensdag: kost niets en is geen werkdag
     y = Year(30, {}, {date(2027, 7, 21): "opgelegd op een woensdag"}, 2027, workdays=[0, 1, 3, 4])
@@ -115,4 +133,4 @@ def test_part_time():
 
 
 if __name__ == "__main__":
-    test_parse_date(); test_read_profile_ugent(); test_read_profile_not_excel(); test_import_profile(); test_plan_file(); test_sync_with_fake_rclone(); test_part_time(); print("ok")
+    test_parse_date(); test_read_profile_ugent(); test_read_profile_not_excel(); test_import_profile(); test_plan_file(); test_sync_with_fake_rclone(); test_adjust(); test_part_time(); print("ok")
