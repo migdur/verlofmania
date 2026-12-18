@@ -91,3 +91,15 @@ dialog { border: 0; border-radius: 14px; padding: 16px; width: min(420px, calc(1
 dialog::backdrop { background: #0007; }
 .menu { display: grid; gap: 8px; }
 .menu p { margin: 0 0 8px; }
+.actions { display: grid; gap: 8px; }
+.secondary { display: block; width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+.sync { font-size: 1.4rem; opacity: .75; }
+.sync.on { opacity: 1; }
+.sync.busy { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.card .state {
+  grid-column: 1 / -1; justify-self: start; margin-top: 6px; padding: 4px 10px; border-radius: 999px; border: 0; cursor: pointer;
+  font-size: .85rem; background: var(--off); color: var(--text);
+}
+.card .state.aangevraagd { background: var(--imposed); color: #fff; }
+.card .state.goedgekeurd { background: var(--free); color: #fff; }
