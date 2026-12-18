@@ -96,13 +96,25 @@ export function buildYear({ year, budget, workdays, days }) {
   const imposed = new Map([...imposedAll].filter(([s]) => isWork(s) && !free.has(s) && s.startsWith(String(year))));
   const work = all.filter((s) => isWork(s) && !free.has(s) && !imposed.has(s));
   // shortcut: periodes stoppen op 1/1 en 31/12, ook als een vakantie doorloopt in het andere jaar
-  const windows = [];
+  const y = { year, budget, workdays, free, imposed, all, work, windows: [], available: budget - imposed.size };
   for (let i = 0; i < work.length; i++) {
-    for (let k = 1; k <= MAX_COST && i + k <= work.length; k++) {
-      windows.push({ start: i ? add(work[i - 1], 1) : all[0], end: i + k < work.length ? add(work[i + k], -1) : all.at(-1), cost: k });
-    }
+    for (let k = 1; k <= MAX_COST && i + k <= work.length; k++) y.windows.push(windowAt(y, i, k));
   }
-  return { year, budget, workdays, free, imposed, all, work, windows, available: budget - imposed.size };
+  return y;
+}
+
+function windowAt(y, i, k) {
+  // De periode rond k werkdagen vanaf werkdag nummer i, met de vrije dagen ervoor en erna
+  return { start: i ? add(y.work[i - 1], 1) : y.all[0], end: i + k < y.work.length ? add(y.work[i + k], -1) : y.all.at(-1), cost: k };
+}
+
+export function adjust(y, w, edge, delta) {
+  // Een werkdag erbij (delta 1) of eraf (-1) aan het begin (edge "start") of het einde ("end"); null als dat niet kan
+  const days = y.work.filter((s) => s >= w.start && s <= w.end);
+  if (!days.length) return null;
+  let i = y.work.indexOf(days[0]), k = days.length + delta;
+  if (edge === "start") i -= delta;
+  return k >= 1 && i >= 0 && i + k <= y.work.length ? windowAt(y, i, k) : null;
 }
 
 export function label(y, w) {
@@ -193,7 +205,8 @@ export const planFile = (data) => `plan-${profileKey(data)}.json`;
 
 export function encodePlan(data, plan) {
   const periodes = [...plan].sort((a, b) => (a.start < b.start ? -1 : 1))
-    .map((w) => ({ van: w.start, tot: w.end, verlofdagen: w.cost, status: STATUSES.includes(w.status) ? w.status : STATUSES[0] }));
+    .map((w) => ({ van: w.start, tot: w.end, verlofdagen: w.cost, status: STATUSES.includes(w.status) ? w.status : STATUSES[0],
+      ...(w.adjusted ? { aangepast: true } : {}) }));
   return JSON.stringify({ profiel: data.name, jaar: data.year, periodes }, null, 2) + "\n";
 }
 
@@ -203,7 +216,8 @@ export function decodePlan(text) {
     const iso = /^\d{4}-\d\d-\d\d$/;
     return JSON.parse(text).periodes
       .filter((x) => iso.test(x.van) && iso.test(x.tot) && x.van <= x.tot && Number.isInteger(x.verlofdagen) && x.verlofdagen > 0)
-      .map((x) => ({ start: x.van, end: x.tot, cost: x.verlofdagen, status: STATUSES.includes(x.status) ? x.status : STATUSES[0] }));
+      .map((x) => ({ start: x.van, end: x.tot, cost: x.verlofdagen, status: STATUSES.includes(x.status) ? x.status : STATUSES[0],
+        ...(x.aangepast === true ? { adjusted: true } : {}) }));
   } catch {
     return null;
   }

@@ -102,8 +102,12 @@ dialog::backdrop { background: #0007; }
 .sync.on { opacity: 1; }
 .sync.busy { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.card .tags { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 6px; }
+.card .tag { padding: 4px 10px; border-radius: 999px; font-size: .85rem; border: 1px dashed var(--muted); color: var(--muted); }
+.card .edit { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px; }
+.card .edit button { padding: 8px 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; font-size: .9rem; }
 .card .state {
-  grid-column: 1 / -1; justify-self: start; margin-top: 6px; padding: 4px 10px; border-radius: 999px; border: 0; cursor: pointer;
+  padding: 4px 10px; border-radius: 999px; border: 0; cursor: pointer;
   font-size: .85rem; background: var(--off); color: var(--text);
 }
 .card .state.aangevraagd { background: var(--imposed); color: #fff; }

@@ -1,7 +1,7 @@
 // Verlofmania PWA: profielen in localStorage, dagen uit een Excel per profiel, voorstellen uit plan.js.
 // Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat telefoons en desktop gelijk lopen.
 import {
-  MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, buildYear, day, decodePlan, encodePlan, key, label, length, planFile,
+  MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, buildYear, day, decodePlan, encodePlan, key, label, length, planFile,
   profileKey, ratio, readWorkbook, requestDays, requestText, strategy, weekday,
 } from "./plan.js";
 import * as drive from "./drive.js";
@@ -210,7 +210,11 @@ function renderList(p) {
         · <span class="ratio ${r >= 2 ? "good" : ""}">×${r.toFixed(1).replace(".", ",")}</span></div>
       <div class="request"><b>Aanvragen:</b> ${requestText(requestDays(year, w))}</div>
       <div class="names">${escape(label(year, w))}</div>
-      ${mine ? `<button class="state ${mine.status}" data-status="${k}" title="Tik om de status te wijzigen">${mine.status}</button>` : ""}
+      ${mine ? `<div class="tags"><button class="state ${mine.status}" data-status="${k}" title="Tik om de status te wijzigen">${mine.status}</button>
+        ${mine.adjusted ? `<span class="tag">aangepast</span>` : ""}</div>` : ""}
+      ${mine && kind === "mine" ? `<div class="edit">
+        <button data-adjust="${k}|start|1">+ dag ervoor</button><button data-adjust="${k}|start|-1">− eerste dag</button>
+        <button data-adjust="${k}|end|-1">− laatste dag</button><button data-adjust="${k}|end|1">+ dag erna</button></div>` : ""}
       ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, w)).join("")}</div>` : ""}
     </article>`;
   }).join("");
@@ -263,6 +267,18 @@ function toggle(k) {
   changed(p);
 }
 
+function adjustPlan(spec) {
+  // Eén werkdag erbij of eraf; periode, rendement en aan te vragen dagen volgen uit de nieuwe periode
+  const [k, edge, delta] = spec.split("|"), p = profile(), i = p.plan.findIndex((x) => key(x) === k);
+  const w = adjust(year, p.plan[i], edge, +delta);
+  if (!w) return toast(+delta < 0 ? "Een periode heeft minstens 1 verlofdag" : "Verder kan niet: einde van het jaar");
+  const clash = p.plan.find((x, j) => j !== i && x.start <= w.end && w.start <= x.end);
+  if (clash) return toast(`Dan overlapt het met ${day(clash.start)} → ${day(clash.end)} in je plan`);
+  p.plan[i] = { ...w, status: p.plan[i].status, adjusted: true };
+  if (selected === k) selected = key(w);
+  changed(p);
+}
+
 function cycleStatus(k) {
   const w = profile().plan.find((x) => key(x) === k);
   w.status = STATUSES[(STATUSES.indexOf(w.status) + 1) % STATUSES.length];
@@ -293,7 +309,7 @@ const actions = {
 };
 
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-act], [data-kind], [data-toggle], [data-status], .card");
+  const t = e.target.closest("[data-act], [data-kind], [data-toggle], [data-status], [data-adjust], .card");
   if (!t) return;
   if (t.dataset.act) {
     $("menu").close();
@@ -304,6 +320,7 @@ document.addEventListener("click", (e) => {
     render();
   } else if (t.dataset.toggle) toggle(t.dataset.toggle);
   else if (t.dataset.status) cycleStatus(t.dataset.status);
+  else if (t.dataset.adjust) adjustPlan(t.dataset.adjust);
   else {
     selected = selected === t.dataset.key ? null : t.dataset.key;
     render();
