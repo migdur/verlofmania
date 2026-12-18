@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Verlofmania</title>
+  <meta name="description" content="Plan je verlof zo dat je met zo weinig mogelijk verlofdagen zo lang mogelijk vrij bent.">
+  <meta name="theme-color" content="#1f5fbf">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <h1>Verlofmania</h1>
+    <select id="profile" aria-label="Profiel"></select>
+    <button id="menu-open" class="icon" aria-label="Menu">⋯</button>
+  </header>
+
+  <main>
+    <section id="empty" hidden>
+      <h2>Welkom</h2>
+      <p>Verlofmania zoekt de periodes waarin je met zo weinig mogelijk verlofdagen zo lang mogelijk vrij bent.</p>
+      <ol>
+        <li><a href="sjabloon-2027.xlsx" download>Download het Excel-sjabloon</a> en vul je vakantiedagen en de vrije dagen van je werkgever in.</li>
+        <li>Bewaar het, bv. in Google Drive.</li>
+        <li>Laad het hier in. Je gegevens blijven op dit toestel.</li>
+      </ol>
+      <button class="primary" data-act="new">Nieuw profiel uit Excel</button>
+    </section>
+
+    <section id="main" hidden>
+      <div id="summary" class="summary"></div>
+      <nav id="chips" class="chips" aria-label="Strategie"></nav>
+      <p id="hint" class="hint"></p>
+      <div class="cols">
+        <div id="list" class="list"></div>
+        <div>
+          <div class="legend">
+            <span><i class="free"></i>vrij</span><span><i class="imposed"></i>opgelegd</span>
+            <span><i class="plan"></i>mijn plan</span><span><i class="sel"></i>geselecteerd</span>
+          </div>
+          <div id="calendar" class="calendar"></div>
+        </div>
+      </div>
+      <details class="info">
+        <summary>Wat betekent rendement?</summary>
+        <p><b>Rendement = dagen vrij ÷ verlofdagen die je aanvraagt.</b></p>
+        <p>Een gewone week verlof kost 5 dagen en geeft 7 dagen vrij met het weekend: ×1,4.
+          Neem je één dag tussen een feestdag op donderdag en het weekend, dan ben je 4 dagen vrij voor 1 verlofdag: ×4.
+          Alles boven ×1,4 wint tijd dankzij weekends, feestdagen en opgelegde dagen.</p>
+        <p>De jaarplannen verdelen je vrij te kiezen dagen over een aantal periodes zodat je in totaal zo veel mogelijk dagen vrij bent.</p>
+      </details>
+      <div id="warnings" class="warnings"></div>
+    </section>
+  </main>
+
+  <footer id="status" class="status" hidden></footer>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <dialog id="menu">
+    <form method="dialog" class="menu">
+      <button type="button" data-act="new">Nieuw profiel uit Excel</button>
+      <button type="button" data-act="reload" data-needs-profile>Excel opnieuw inladen voor <span class="pname"></span></button>
+      <a href="sjabloon-2027.xlsx" download class="button">Leeg Excel-sjabloon downloaden</a>
+      <button type="button" data-act="clear" data-needs-profile>Mijn plan wissen</button>
+      <button type="button" data-act="delete" data-needs-profile class="danger">Profiel <span class="pname"></span> verwijderen</button>
+      <button value="close">Sluiten</button>
+    </form>
+  </dialog>
+
+  <dialog id="confirm">
+    <form method="dialog" class="menu">
+      <p id="confirm-text"></p>
+      <button value="yes" class="danger">Ja</button>
+      <button value="no">Nee</button>
+    </form>
+  </dialog>
+
+  <input id="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+  <script src="vendor/exceljs.min.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

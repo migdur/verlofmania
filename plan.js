@@ -1,0 +1,184 @@
+// Verlofplan: de dagen uit de Excel en de optimalisatie van verlof. Puur rekenwerk, gedeeld door de app, de tests en scripts/make-excel.mjs.
+// Een dag is overal een ISO-tekst "2027-07-21", gerekend in UTC zodat tijdzones niets verschuiven.
+
+export const WEEKDAYS = ["ma", "di", "wo", "do", "vr", "za", "zo"];
+export const MONTHS = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
+export const MAX_COST = 20; // langste aaneengesloten aanvraag die we bekijken, in werkdagen
+export const KINDS = ["vrij", "opgelegd"];
+
+const DAY = 86400000;
+const toDate = (s) => new Date(s + "T00:00:00Z");
+export const iso = (d) => d.toISOString().slice(0, 10);
+export const add = (s, n) => iso(new Date(toDate(s).getTime() + n * DAY));
+export const weekday = (s) => (toDate(s).getUTCDay() + 6) % 7; // 0 = maandag
+export const length = (w) => Math.round((toDate(w.end) - toDate(w.start)) / DAY) + 1;
+export const ratio = (w) => length(w) / w.cost;
+export const key = (w) => `${w.start}/${w.end}/${w.cost}`;
+export const day = (s) => `${WEEKDAYS[weekday(s)]} ${s.slice(8)}/${s.slice(5, 7)}`;
+
+export function easter(year) {
+  // Paaszondag, anonieme Gregoriaanse berekening
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
+  const g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114;
+  return iso(new Date(Date.UTC(year, Math.floor(n / 31) - 1, (n % 31) + 1)));
+}
+
+export function legalHolidays(year) {
+  // De 10 wettelijke Belgische feestdagen, als [datum, naam]
+  const p = easter(year);
+  return [[`${year}-01-01`, "Nieuwjaar"], [add(p, 1), "Paasmaandag"], [`${year}-05-01`, "Dag van de Arbeid"],
+    [add(p, 39), "O.H. Hemelvaart"], [add(p, 50), "Pinkstermaandag"], [`${year}-07-21`, "Nationale feestdag"],
+    [`${year}-08-15`, "O.L.V. Hemelvaart"], [`${year}-11-01`, "Allerheiligen"], [`${year}-11-11`, "Wapenstilstand"],
+    [`${year}-12-25`, "Kerstmis"]];
+}
+
+export function parseDate(v) {
+  // Een datumcel zoals ExcelJS ze geeft (Date, serieel getal, formule) of als tekst 2027-03-19 / 19/03/2027
+  if (v && typeof v === "object" && !(v instanceof Date)) v = v.result ?? v.text ?? null;
+  if (v instanceof Date) return isNaN(v) ? null : iso(v);
+  if (typeof v === "number") return iso(new Date(Date.UTC(1899, 11, 30) + Math.round(v) * DAY));
+  const s = String(v ?? "").trim();
+  let m, y, mo, d;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) [, y, mo, d] = m;
+  else if ((m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/))) [, d, mo, y] = m;
+  else return null;
+  const out = new Date(Date.UTC(+y, +mo - 1, +d));
+  return out.getUTCMonth() === +mo - 1 && out.getUTCDate() === +d ? iso(out) : null; // 31/02 is geen datum
+}
+
+export function readProfile(fields, rows) {
+  // fields: {naam, jaar, vakantiedagen, werkdagen} als tekst; rows: [rijnummer, van, tot, soort, omschrijving]
+  const errors = [], warnings = [];
+  const year = parseInt(fields.jaar, 10), budget = parseInt(fields.vakantiedagen, 10);
+  if (!(year >= 2000 && year <= 2100)) errors.push("Profiel: vul 'Jaar' in, bv. 2027.");
+  if (!(budget >= 0)) errors.push("Profiel: vul 'Vakantiedagen' in (je totaal, opgelegde dagen inbegrepen).");
+  const names = (fields.werkdagen || "ma di wo do vr").toLowerCase().split(/[\s,;/]+/).filter(Boolean);
+  const workdays = [...new Set(names.map((n) => WEEKDAYS.indexOf(n.slice(0, 2))))].sort();
+  if (!workdays.length || workdays.includes(-1)) errors.push("Profiel: 'Werkdagen' zijn afkortingen zoals: ma di wo do vr.");
+  const days = [];
+  for (const [n, a, b, kind, desc] of rows) {
+    const from = parseDate(a), to = b == null || b === "" ? from : parseDate(b);
+    const k = String(kind || "").trim().toLowerCase();
+    if (!from || !to || to < from) errors.push(`Dagen, rij ${n}: datum niet begrepen (gebruik bv. 19/03/${year || 2027}).`);
+    else if (!KINDS.includes(k)) errors.push(`Dagen, rij ${n}: 'Soort' moet 'vrij' of 'opgelegd' zijn.`);
+    else {
+      if (to.slice(0, 4) !== String(year) && from.slice(0, 4) !== String(year)) warnings.push(`Dagen, rij ${n}: valt niet in ${year} en telt niet mee.`);
+      days.push({ from, to, kind: k, name: String(desc || "").trim() || k });
+    }
+  }
+  return { errors, warnings, data: { name: String(fields.naam || "").trim(), year, budget, workdays, days } };
+}
+
+export function readWorkbook(wb) {
+  // Een ExcelJS-werkboek (browser of node) met de tabbladen Profiel en Dagen
+  const sheet = (name) => wb.worksheets.find((s) => s.name.trim().toLowerCase() === name);
+  const profiel = sheet("profiel"), dagen = sheet("dagen");
+  if (!profiel || !dagen) return { errors: ["De Excel heeft geen tabbladen 'Profiel' en 'Dagen'. Vertrek van het sjabloon."], warnings: [] };
+  const text = (cell) => String(cell.text ?? "").trim();
+  const fields = {}, rows = [];
+  profiel.eachRow((r) => { const k = text(r.getCell(1)).toLowerCase(); if (k) fields[k] = text(r.getCell(2)); });
+  dagen.eachRow((r, n) => {
+    const v = (i) => r.getCell(i).value;
+    if (n > 1 && (v(1) != null || v(3) != null)) rows.push([n, v(1), v(2), text(r.getCell(3)), text(r.getCell(4))]);
+  });
+  return readProfile(fields, rows);
+}
+
+export function buildYear({ year, budget, workdays, days }) {
+  const free = new Map(), imposedAll = new Map();
+  for (const d of days) for (let s = d.from; s <= d.to; s = add(s, 1)) (d.kind === "opgelegd" ? imposedAll : free).set(s, d.name);
+  const all = [];
+  for (let s = `${year}-01-01`; s <= `${year}-12-31`; s = add(s, 1)) all.push(s);
+  const isWork = (s) => workdays.includes(weekday(s));
+  // opgelegd verlof op een feestdag of vrije dag kost niets (21/7 valt in de Gentse Feesten)
+  const imposed = new Map([...imposedAll].filter(([s]) => isWork(s) && !free.has(s) && s.startsWith(String(year))));
+  const work = all.filter((s) => isWork(s) && !free.has(s) && !imposed.has(s));
+  // shortcut: periodes stoppen op 1/1 en 31/12, ook als een vakantie doorloopt in het andere jaar
+  const windows = [];
+  for (let i = 0; i < work.length; i++) {
+    for (let k = 1; k <= MAX_COST && i + k <= work.length; k++) {
+      windows.push({ start: i ? add(work[i - 1], 1) : all[0], end: i + k < work.length ? add(work[i + k], -1) : all.at(-1), cost: k });
+    }
+  }
+  return { year, budget, workdays, free, imposed, all, work, windows, available: budget - imposed.size };
+}
+
+export function label(y, w) {
+  const names = [];
+  for (let s = w.start; s <= w.end; s = add(s, 1)) {
+    const n = y.free.get(s) || y.imposed.get(s);
+    if (n && !names.includes(n)) names.push(n);
+  }
+  return names.join(", ");
+}
+
+export function bridges(y, top = 40) {
+  // Hoogste rendement eerst: korte aanvragen die feestdagen aan een weekend koppelen
+  return y.windows.filter((w) => w.cost <= 5)
+    .sort((a, b) => ratio(b) - ratio(a) || length(b) - length(a) || (a.start < b.start ? -1 : 1)).slice(0, top);
+}
+
+export function longest(y) {
+  // Per aantal verlofdagen de langste periode (de vroegste bij gelijkstand)
+  const out = [];
+  for (let k = 1; k <= MAX_COST; k++) {
+    const best = y.windows.filter((w) => w.cost === k).reduce((b, w) => (!b || length(w) > length(b) ? w : b), null);
+    if (best) out.push(best);
+  }
+  return out;
+}
+
+export function plan(y, periods, budget = y.available) {
+  // Hoogstens `periods` losse periodes, samen hoogstens `budget` verlofdagen, zo veel mogelijk dagen vrij
+  const B = Math.max(0, budget), P = periods, S = (B + 1) * (P + 1);
+  const ws = [...y.windows].sort((a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0));
+  const ends = ws.map((w) => w.end);
+  const prev = ws.map((w) => { // aantal vensters dat eindigt voor w begint
+    let lo = 0, hi = ends.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (ends[mid] < w.start) lo = mid + 1; else hi = mid; }
+    return lo;
+  });
+  // best[j*S + b*(P+1) + p] = meeste vrije dagen met de eerste j vensters, b verlofdagen, p periodes
+  const best = new Int16Array((ws.length + 1) * S).fill(-1), took = new Uint8Array((ws.length + 1) * S);
+  best[0] = 0;
+  ws.forEach((w, i) => {
+    const j = i + 1, row = j * S, from = prev[i] * S, len = length(w);
+    best.copyWithin(row, row - S, row);
+    for (let b = w.cost; b <= B; b++) {
+      for (let p = 1; p <= P; p++) {
+        const base = best[from + (b - w.cost) * (P + 1) + p - 1];
+        if (base >= 0 && base + len > best[row + b * (P + 1) + p]) {
+          best[row + b * (P + 1) + p] = base + len;
+          took[row + b * (P + 1) + p] = 1;
+        }
+      }
+    }
+  });
+  let j = ws.length, bb = 0, pp = 0;
+  for (let b = 0; b <= B; b++) for (let p = 0; p <= P; p++) if (best[j * S + b * (P + 1) + p] > best[j * S + bb * (P + 1) + pp]) [bb, pp] = [b, p];
+  const chosen = [];
+  while (j > 0 && pp > 0) {
+    if (took[j * S + bb * (P + 1) + pp]) {
+      const w = ws[j - 1];
+      chosen.push(w);
+      bb -= w.cost; pp -= 1; j = prev[j - 1];
+    } else j -= 1;
+  }
+  return chosen.sort((a, b) => (a.start < b.start ? -1 : 1));
+}
+
+export const STRATEGIES = [
+  ["bridges", "Brugdagen", "Kort verlof met het hoogste rendement."],
+  ["longest", "Langste vakantie", "Per aantal verlofdagen de langste periode."],
+  ["plan2", "Jaarplan 2", "Je hele budget in 2 lange periodes, bv. zomer en winter."],
+  ["plan4", "Jaarplan 4", "Een vakantie per seizoen."],
+  ["plan6", "Jaarplan 6", "Om de 2 maanden er even tussenuit."],
+  ["plan10", "Jaarplan 10", "Alle bruggen pakken plus enkele langere periodes."],
+  ["mine", "Mijn plan", "Wat je zelf hebt gekozen."],
+];
+
+export function strategy(y, kind) {
+  return kind === "bridges" ? bridges(y) : kind === "longest" ? longest(y) : plan(y, parseInt(kind.slice(4), 10));
+}

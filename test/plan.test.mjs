@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import ExcelJS from "exceljs";
+import { buildYear, bridges, easter, key, length, parseDate, plan, readProfile, readWorkbook } from "../plan.js";
+import { ugent, workbook } from "../scripts/make-excel.mjs";
+
+const fromExcel = async (wb) => {
+  const back = new ExcelJS.Workbook();
+  await back.xlsx.load(await wb.xlsx.writeBuffer());
+  return readWorkbook(back);
+};
+
+test("pasen", () => {
+  assert.equal(easter(2027), "2027-03-28");
+  assert.equal(easter(2026), "2026-04-05");
+});
+
+test("datums uit Excel", () => {
+  assert.equal(parseDate(new Date("2027-03-19T00:00:00Z")), "2027-03-19");
+  assert.equal(parseDate(46465), "2027-03-19");
+  assert.equal(parseDate("19/03/2027"), "2027-03-19");
+  assert.equal(parseDate("2027-3-9"), "2027-03-09");
+  assert.equal(parseDate({ formula: "A1", result: "1-2-2027" }), "2027-02-01");
+  assert.equal(parseDate("31/02/2027"), null);
+  assert.equal(parseDate(""), null);
+});
+
+test("fouten in het profiel", () => {
+  const r = readProfile({ jaar: "2027", vakantiedagen: "", werkdagen: "ma xx" }, [[2, "morgen", null, "vrij", ""], [3, "1/1/2027", null, "ziek", ""]]);
+  assert.equal(r.errors.length, 4);
+});
+
+test("UGent 2027 via Excel, zelfde uitkomst als de Python-versie", async () => {
+  const { errors, data } = await fromExcel(workbook({ name: "Test", budget: 38, rows: ugent }));
+  assert.deepEqual(errors, []);
+  const y = buildYear(data);
+  assert.equal(y.available, 33);
+  assert.equal(y.work.at(-1), "2027-12-24"); // kerstweek is compensatieverlof
+  assert.deepEqual(bridges(y)[0], { start: "2027-07-16", end: "2027-07-25", cost: 1 });
+  const p4 = plan(y, 4);
+  assert.equal(p4.reduce((s, w) => s + length(w), 0), 73);
+  assert.equal(p4.reduce((s, w) => s + w.cost, 0), 33);
+  assert.ok(p4.every((w, i) => i === 0 || p4[i - 1].end < w.start));
+  assert.ok(plan(y, 6).reduce((s, w) => s + length(w), 0) >= 73);
+  assert.equal(new Set(y.windows.map(key)).size, y.windows.length);
+});
+
+test("deeltijds: de vaste vrije dag kost niets", async () => {
+  const { data } = await fromExcel(workbook({ budget: 30, rows: [] }));
+  const y = buildYear({ ...data, workdays: [0, 1, 3, 4] });
+  assert.ok(!y.work.some((d) => new Date(d).getUTCDay() === 3));
+});
