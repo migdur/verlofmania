@@ -5,6 +5,7 @@ Leest dezelfde Excel als de Verlofmania-app (https://migdur.github.io/verlofmani
 ~/.config/verlofmania/profielen is een profiel (p wisselt, e opent de Excel). Kies links een strategie,
 Enter/spatie zet een periode in je plan, a neemt een heel jaarplan over, t wisselt de status (gepland/aangevraagd/goedgekeurd).
 Een periode uit je plan pas je aan met [ (+ dag ervoor), { (− eerste dag), } (− laatste dag) en ] (+ dag erna).
+Samen vrij zoekt periodes met het andere profiel van hetzelfde jaar (spatie plant voor jullie allebei); x zet je plan in een .ics.
 Excels en plannen lopen via rclone gelijk met de Google Drive-map van de app (bij het starten, na elke wijziging, en met r).
 """
 import sys
@@ -21,8 +22,9 @@ from textual.widgets import DataTable, Footer, Header, OptionList, Static
 from textual.widgets.option_list import Option
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verlofplan import (MONTHS, PROFILES, STATUSES, STRATEGIES, adjust_in_plan, day, open_excel,  # noqa: E402
-                        profiles, read_plan, read_profile, request_text, strategy, sync, write_plan)
+from verlofplan import (MONTHS, PROFILES, SORTS, STATUSES, STRATEGIES, Window, adjust_in_plan, day, open_excel,  # noqa: E402
+                        export_ics, plan_together, profiles, read_plan, read_profile, request_text, sort_rows, strategy,
+                        sync, today, together, together_ratio, write_plan)
 
 
 class Verlofmania(App):
@@ -48,6 +50,8 @@ class Verlofmania(App):
         Binding("p", "next_profile", "Volgend profiel"),
         Binding("e", "edit", "Excel openen"),
         Binding("t", "cycle_status", "Status"),
+        Binding("o", "cycle_sort", "Sorteren"),
+        Binding("x", "export", "Naar agenda (.ics)"),
         Binding("left_square_bracket", "adjust('start', 1)", "+ dag ervoor"),
         Binding("left_curly_bracket", "adjust('start', -1)", "− eerste dag"),
         Binding("right_curly_bracket", "adjust('end', -1)", "− laatste dag"),
@@ -63,6 +67,9 @@ class Verlofmania(App):
         self.sync_message = ""  # laatste melding van sync(), om een blijvend probleem niet na elke wijziging te herhalen
         self.rows: list = []
         self.kind = "bridges"
+        self.sort = ""  # zie SORTS; "" = de volgorde van de strategie
+        self.partner = None  # (Excel, Year) van het andere profiel met hetzelfde jaar, voor Samen vrij
+        self.costs = {}  # Samen vrij: periode -> (verlofdagen jij, verlofdagen partner)
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -72,10 +79,10 @@ class Verlofmania(App):
                 yield OptionList(*[Option(f"[b]{t}[/b]\n[dim]{d}[/dim]", id=k) for k, t, d in STRATEGIES], id="strategies")
                 yield Static("", id="info")
             with Vertical(id="right"):
-                yield Static("Voorstellen (Enter/spatie: in of uit je plan)", classes="section-title")
+                yield Static("", id="list-title", classes="section-title")
                 yield DataTable(id="suggestions", cursor_type="row", zebra_stripes=True)
                 yield Static("Kalender: [green]feestdag/UGent vrij[/] [dark_orange]opgelegd verlof[/] "
-                             "[on #1f5fbf] je plan [/] [black on #ffd700] geselecteerd [/] [black on #ffd700]•[/] aanvragen", classes="section-title")
+                             "[on #1f5fbf] je plan [/] [black on #ffd700] geselecteerd [/] [black on #ffd700]•[/] aanvragen [reverse bold] vandaag [/] [dim]voorbij[/] [strike red]geblokkeerd[/]", classes="section-title")
                 with ScrollableContainer(id="cal-scroll"):
                     yield Static(id="calendar")
         yield Static("", id="status-bar")
@@ -90,12 +97,17 @@ class Verlofmania(App):
         found = profiles()
         if self.profile not in found:
             self.profile = found[0] if found else None
-        self.year, self.plan, self.status, self.cache = None, [], {}, {}
+        self.year, self.plan, self.status, self.cache, self.partner = None, [], {}, {}, None
         if not self.profile:
             info = f"[red]Geen Excel gevonden. Zet je profiel-Excel (het sjabloon uit de app) in {PROFILES}.[/red]"
         else:
             self.year, errors, warnings, name = read_profile(self.profile)
             self.plan, self.status, self.adjusted = read_plan(self.year) if self.year else ([], {}, set())
+            for other in found:  # Samen vrij: het eerste andere profiel met hetzelfde jaar
+                partner = read_profile(other)[0] if other != self.profile and self.year else None
+                if partner and partner.year == self.year.year:
+                    self.partner = (other, partner)
+                    break
             self.sub_title = f"{name} · verlof {self.year.year} optimaliseren" if self.year else name
             info = (f"Budget {self.year.budget}, opgelegd {self.year.budget - self.year.available}, "
                     f"vrij te kiezen {self.year.available}\n" if self.year else "")
@@ -109,14 +121,38 @@ class Verlofmania(App):
             return []
         if kind == "mine":
             return sorted(self.plan, key=lambda w: w.start)
+        if kind == "together":
+            if not self.partner:
+                return []
+            if kind not in self.cache:
+                rows = together(self.year, self.partner[1])
+                self.costs = {w: (ca, cb) for w, ca, cb in rows}
+                self.cache[kind] = [w for w, _, _ in rows]
+            return self.cache[kind]
         if kind not in self.cache:
             self.cache[kind] = strategy(self.year, kind)
         return self.cache[kind]
 
     def show(self, kind: str):
-        self.kind, self.rows = kind, self.suggestions(kind)
+        self.kind, self.rows = kind, sort_rows(self.suggestions(kind), self.sort)
+        title = "Voorstellen (Enter/spatie: in of uit je plan)"
+        if kind == "together":
+            title = (f"Samen vrij met {self.partner[1].name or self.partner[0].stem} (Enter/spatie: voor jullie allebei)" if self.partner
+                     else "Samen vrij: zet eerst een tweede Excel met hetzelfde jaar in de profielenmap")
+        self.query_one("#list-title", Static).update(f"{title} · sortering: {dict(SORTS)[self.sort]} (o wisselt)")
         table = self.query_one("#suggestions", DataTable)
         table.clear()
+        if kind == "together":
+            for w in self.rows:
+                ca, cb = self.costs[w]
+                you = request_text(self.year.request_days(w)) if ca else "al vrij"
+                them = request_text(self.partner[1].request_days(w)) if cb else "al vrij"
+                both = self.both_planned(w)
+                table.add_row(("● " if both else "  ") + day(w.start), day(w.end), f"{w.length} d", f"{ca}+{cb}",
+                              Text(f"×{together_ratio(w):.1f}", "bold green" if together_ratio(w) >= 2.5 else "green"),
+                              f"jij: {you} · {self.partner[1].name or 'partner'}: {them}", self.year.label(w))
+            self.refresh_view()
+            return
         for w in self.rows:
             mark = "● " if w in self.plan else "  "
             state = f"[{self.status.get(w, STATUSES[0])}{', aangepast' if w in self.adjusted else ''}] " if w in self.plan else ""
@@ -150,6 +186,7 @@ class Verlofmania(App):
         shown = {current.start + timedelta(n) for n in range(current.length)} if current else set()
         # stip voor de dagen die je moet aanvragen, van de getoonde periode en van je plan
         ask = {d for w in self.plan + ([current] if current else []) for d in self.year.request_days(w)}
+        now = today()
         text = Text()
         for row in range(0, 12, 4):
             lines = [Text() for _ in range(8)]
@@ -166,10 +203,16 @@ class Verlofmania(App):
                             continue
                         style = ("green" if d in self.year.free else "dark_orange" if d in self.year.imposed
                                  else "dim" if d.weekday() not in self.year.workdays else "")
+                        if d in self.year.blocked:
+                            style += " strike red"  # geblokkeerd: geen verlof mogelijk
                         if d in planned:
                             style += " on #1f5fbf"
                         if d in shown:
                             style = "black on #ffd700"
+                        if d == now:
+                            style += " bold underline reverse"  # vandaag: omgekeerde kleuren als kader
+                        elif d < now:
+                            style += " dim"
                         line.append(f"{'•' if d in ask else ' '}{d.day:2}", style)
                     line.append(" ")
             for line in lines:
@@ -186,9 +229,17 @@ class Verlofmania(App):
     def on_data_table_row_selected(self, event: DataTable.RowSelected):
         self.action_toggle()
 
+    def both_planned(self, w) -> bool:
+        ca, cb = self.costs[w]
+        partner_plan = read_plan(self.partner[1])[0]
+        return (not ca or Window(w.start, w.end, ca) in self.plan) and (not cb or Window(w.start, w.end, cb) in partner_plan)
+
     def action_toggle(self):
         w = self.selected()
         if w is None:
+            return
+        if self.kind == "together":
+            self.toggle_both(w)
             return
         if w in self.plan:
             self.plan.remove(w)
@@ -227,6 +278,37 @@ class Verlofmania(App):
         row = self.query_one("#suggestions", DataTable).cursor_row
         self.show(self.kind)
         self.query_one("#suggestions", DataTable).move_cursor(row=row)
+
+    def toggle_both(self, w):
+        """In of uit het plan van allebei, zoals '+ Beiden plannen' in de app; beide planbestanden gaan naar Drive"""
+        ca, cb = self.costs[w]
+        partner_year = self.partner[1]
+        partner_plan, partner_status, partner_adjusted = read_plan(partner_year)
+        message = plan_together([(self.year, self.plan, self.status, self.adjusted, ca),
+                                 (partner_year, partner_plan, partner_status, partner_adjusted, cb)], w)
+        if message:
+            self.notify(message, severity="warning")
+            return
+        if cb:
+            write_plan(partner_year, partner_plan, partner_status, partner_adjusted)
+        if ca:
+            write_plan(self.year, self.plan, self.status, self.adjusted)
+        self.run_sync(reload=False)
+        row = self.query_one("#suggestions", DataTable).cursor_row
+        self.show(self.kind)
+        self.query_one("#suggestions", DataTable).move_cursor(row=row)
+
+    def action_export(self):
+        if not self.year or not self.plan:
+            self.notify("Je plan is nog leeg", severity="warning")
+            return
+        target = export_ics(self.year, self.plan, self.status, self.adjusted)
+        self.notify(f"Bewaard als {target}: open het om je plan in je agenda te zetten", timeout=8)
+
+    def action_cycle_sort(self):
+        modes = [k for k, _ in SORTS]
+        self.sort = modes[(modes.index(self.sort) + 1) % len(modes)]
+        self.show(self.kind)
 
     def action_adjust(self, edge: str, delta: int):
         w = self.selected()

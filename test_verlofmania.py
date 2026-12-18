@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 import verlofplan
-from verlofplan import Window, Year, adjust_in_plan, decode_plan, request_text, import_profile, parse_date, read_plan, read_profile, slug, sync, write_plan
+from verlofplan import Window, Year, adjust_in_plan, plan_ics, plan_together, sort_rows, today, together, together_ratio, decode_plan, request_text, import_profile, parse_date, read_plan, read_profile, slug, sync, write_plan
 
 UGENT = Path(__file__).with_name("ugent-2027.xlsx")  # UGent 2027 zoals in de app, met Naam "Voorbeeld"
 
@@ -126,6 +126,68 @@ def test_adjust():
     assert plan == [new, other]
 
 
+def test_today_override():
+    os.environ["VERLOFMANIA_VANDAAG"] = "2027-05-12"
+    try:
+        assert today() == date(2027, 5, 12)
+    finally:
+        del os.environ["VERLOFMANIA_VANDAAG"]
+    assert today() == date.today()
+
+
+def test_sort_rows():
+    # dezelfde gevallen als de test van sortRows() in de app
+    a, b = Window(date(2027, 5, 5), date(2027, 5, 9), 1), Window(date(2027, 7, 16), date(2027, 7, 25), 1)
+    c, d = Window(date(2027, 3, 1), date(2027, 3, 7), 5), Window(date(2027, 11, 1), date(2027, 11, 7), 5)
+    rows = [b, a, d, c]
+    assert sort_rows(rows, "rendement-af") == [b, a, c, d]
+    assert sort_rows(rows, "rendement-op") == [c, d, a, b]
+    assert sort_rows(rows, "datum-op") == [c, a, b, d]
+    assert sort_rows(rows, "datum-af") == [d, b, a, c]
+    assert sort_rows(rows, "") == rows and rows == [b, a, d, c]
+
+
+def test_blocked():
+    y = Year(30, {date(2027, 7, 21): "21 juli"}, {}, 2027, blocked={date(2027, 7, 14): "deadline", date(2027, 7, 17): "zaterdag telt niet"})
+    assert y.blocked == {date(2027, 7, 14): "deadline"}  # alleen werkdagen kunnen geblokkeerd zijn
+    assert all(date(2027, 7, 14) not in y.request_days(w) for w in y.windows)
+    w = Window(date(2027, 7, 15), date(2027, 7, 18), 2)
+    plan = [w]
+    assert adjust_in_plan(y, plan, {}, set(), w, "start", 1) == (None, "Dat kan niet: wo 14/07 is geblokkeerd (deadline)")
+    assert plan == [w]
+
+
+def test_together():
+    # dezelfde gevallen als de test van together() in de app
+    a = Year(30, {date(2027, 5, 6): "Hemelvaart"}, {date(2027, 5, 7): "brug"}, 2027)
+    b = Year(30, {date(2027, 5, 6): "Hemelvaart"}, {}, 2027, blocked={date(2027, 1, 8): "x"})
+    rows = together(a, b)
+    best, ca, cb = rows[0]
+    assert (best, ca, cb) == (Window(date(2027, 5, 6), date(2027, 5, 9), 1), 0, 1) and together_ratio(best) == 8
+    assert all((len(a.request_days(w)), len(b.request_days(w))) == (x, y) and x <= 5 and y <= 5 for w, x, y in rows)
+    assert together(a, Year(30, {}, {}, 2028)) == []
+    # beiden plannen: alleen wie iets aanvraagt krijgt het, tweede keer eruit, overlap wordt geweigerd
+    pa, pb = [], [Window(date(2027, 5, 3), date(2027, 5, 4), 2)]
+    people = lambda: [(a, pa, {}, set(), ca), (b, pb, {}, set(), cb)]
+    assert plan_together(people(), best) == "" and pa == [] and Window(best.start, best.end, 1) in pb
+    assert plan_together(people(), best) == "" and pb == [Window(date(2027, 5, 3), date(2027, 5, 4), 2)]
+    clash = Window(date(2027, 5, 1), date(2027, 5, 9), 3)
+    assert plan_together([(a, pa, {}, set(), 1), (b, pb, {}, set(), 2)], clash).startswith("Je partner heeft al ma 03/05")
+
+
+def test_plan_ics():
+    # zoals de test van planIcs() in de app
+    y = Year(30, {}, {}, 2027, name="Zoë, test")
+    w = Window(date(2027, 7, 17), date(2027, 7, 27), 7)
+    ics = plan_ics(y, [w], {w: "aangevraagd"}, {w}, stamp="20261218T123456Z")
+    assert ics.startswith("BEGIN:VCALENDAR\r\n") and ics.endswith("END:VCALENDAR\r\n")
+    assert "DTSTART;VALUE=DATE:20270717\r\nDTEND;VALUE=DATE:20270728\r\n" in ics
+    assert "UID:20270717-20270727-Zo-test@verlofmania" in ics and "DTSTAMP:20261218T123456Z" in ics
+    assert "SUMMARY:Verlof Zoë\\, test (aangevraagd\\, aangepast)" in ics
+    assert all(len(line) <= 75 for line in ics.split("\r\n"))
+    assert "DESCRIPTION:Aanvragen: ma 19/07 – vr 23/07\\, ma 26/07 – di 27/07\\n11 dagen vrij voor 7 verlofdagen" in ics.replace("\r\n ", "")
+
+
 def test_part_time():
     # vaste vrije woensdag: kost niets en is geen werkdag
     y = Year(30, {}, {date(2027, 7, 21): "opgelegd op een woensdag"}, 2027, workdays=[0, 1, 3, 4])
@@ -133,4 +195,4 @@ def test_part_time():
 
 
 if __name__ == "__main__":
-    test_parse_date(); test_read_profile_ugent(); test_read_profile_not_excel(); test_import_profile(); test_plan_file(); test_sync_with_fake_rclone(); test_adjust(); test_part_time(); print("ok")
+    test_parse_date(); test_read_profile_ugent(); test_read_profile_not_excel(); test_import_profile(); test_plan_file(); test_sync_with_fake_rclone(); test_adjust(); test_today_override(); test_sort_rows(); test_blocked(); test_together(); test_plan_ics(); test_part_time(); print("ok")
