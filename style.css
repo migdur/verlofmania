@@ -3,11 +3,16 @@
   --accent: #1f5fbf; --accent-text: #ffffff; --free: #2e9e4f; --imposed: #e8892b; --off: #e3e7ee;
   --plan: #1f5fbf; --sel: #ffd700; --good: #1d7f3c; --danger: #c62828; --link: #1f5fbf;
 }
+/* donker: volgt de telefoon, tenzij in het menu Licht of Donker gekozen is (data-theme op <html>) */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #12161d; --card: #1b212b; --text: #e6eaf0; --muted: #9aa5b5; --line: #2c3442;
     --off: #2a313c; --good: #5bd17f; --link: #8ab4ff;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #12161d; --card: #1b212b; --text: #e6eaf0; --muted: #9aa5b5; --line: #2c3442;
+  --off: #2a313c; --good: #5bd17f; --link: #8ab4ff;
 }
 * { box-sizing: border-box; }
 body {
@@ -110,3 +115,5 @@ dialog::backdrop { background: #0007; }
 }
 .legend i { position: relative; }
 .legend i.ask { color: #1b2330; }
+.menu .theme { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 2px; }
+.menu .theme select { padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); }

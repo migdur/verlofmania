@@ -10,6 +10,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="style.css">
+  <script>try { const t = localStorage.getItem("verlofmania-thema"); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
 </head>
 <body>
   <header class="bar">
@@ -66,6 +67,13 @@
 
   <dialog id="menu">
     <form method="dialog" class="menu">
+      <label class="theme">Thema
+        <select id="theme">
+          <option value="">Automatisch (zoals je telefoon)</option>
+          <option value="light">Licht</option>
+          <option value="dark">Donker</option>
+        </select>
+      </label>
       <button type="button" data-act="sync" data-needs-drive>Synchroniseren met Google Drive</button>
       <button type="button" data-act="file">Excel uit een bestand inladen</button>
       <a href="sjabloon-2027.xlsx" download class="button">Leeg Excel-sjabloon downloaden</a>

@@ -316,6 +316,17 @@ $("profile").addEventListener("change", (e) => {
   save();
   render();
 });
+// thema per toestel; een lege keuze volgt weer de telefoon. Het script in <head> zet het al voor het eerste tekenen.
+$("theme").value = document.documentElement.dataset.theme || "";
+$("theme").addEventListener("change", (e) => {
+  const t = e.target.value;
+  if (t) document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  try {
+    if (t) localStorage.setItem("verlofmania-thema", t);
+    else localStorage.removeItem("verlofmania-thema");
+  } catch {} // privévenster: dan geldt de keuze alleen tot de app sluit
+});
 $("file").addEventListener("change", (e) => e.target.files[0] && importFile(e.target.files[0]));
 // terug naar de app: nieuwe wijzigingen van de andere toestellen ophalen zolang de koppeling nog geldig is
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && sync(false));
