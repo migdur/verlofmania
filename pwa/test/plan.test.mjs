@@ -92,3 +92,62 @@ test("een periode uit het plan aanpassen", async () => {
   assert.deepEqual(back.map((x) => !!x.adjusted), [false, true]);
   assert.equal(length(shorter), 6);
 });
+
+test("voorstellen sorteren", async () => {
+  const { sortRows } = await import("../plan.js");
+  const a = { start: "2027-05-05", end: "2027-05-09", cost: 1 }, b = { start: "2027-07-16", end: "2027-07-25", cost: 1 };
+  const c = { start: "2027-03-01", end: "2027-03-07", cost: 5 }, d = { start: "2027-11-01", end: "2027-11-07", cost: 5 };
+  const rows = [b, a, d, c];
+  assert.deepEqual(sortRows(rows, "rendement-af"), [b, a, c, d]);   // ×10, ×5, dan ×1,4 vroegste eerst
+  assert.deepEqual(sortRows(rows, "rendement-op"), [c, d, a, b]);
+  assert.deepEqual(sortRows(rows, "datum-op"), [c, a, b, d]);
+  assert.deepEqual(sortRows(rows, "datum-af"), [d, b, a, c]);
+  assert.equal(sortRows(rows, ""), rows);
+  assert.deepEqual(rows, [b, a, d, c]);                              // de lijst van de strategie blijft ongemoeid
+});
+
+test("geblokkeerde dagen", async () => {
+  const { adjust, blockedDays, buildYear, readProfile } = await import("../plan.js");
+  const { errors, data } = readProfile({ jaar: "2027", vakantiedagen: "30" },
+    [[2, "2027-07-14", "2027-07-14", "geblokkeerd", "deadline"], [3, "2027-07-21", null, "vrij", "21 juli"]]);
+  assert.deepEqual(errors, []);
+  const y = buildYear(data);
+  assert.equal(y.blocked.get("2027-07-14"), "deadline");
+  assert.ok(y.work.includes("2027-07-14"));                                 // geblokkeerd blijft een werkdag
+  assert.ok(y.windows.every((w) => !blockedDays(y, w).length));             // geen enkel voorstel vraagt 14/7 aan
+  const w = { start: "2027-07-15", end: "2027-07-18", cost: 2 };            // do 15 en vr 16/7
+  const grown = adjust(y, w, "start", 1);                                    // + wo 14/7
+  assert.deepEqual(blockedDays(y, grown), ["2027-07-14"]);                   // daarop weigert de app de aanpassing
+  assert.equal(readProfile({ jaar: "2027", vakantiedagen: "1" }, [[2, "2027-01-04", null, "ziek", ""]]).errors.length, 1);
+});
+
+test("samen vrij", async () => {
+  const { buildYear, requestDays, together, togetherRatio } = await import("../plan.js");
+  const base = { year: 2027, budget: 30, workdays: [0, 1, 2, 3, 4] };
+  // A heeft Hemelvaart (do 6/5) en de brug (vr 7/5, opgelegd) vrij; B alleen Hemelvaart
+  const a = buildYear({ ...base, days: [{ from: "2027-05-06", to: "2027-05-06", kind: "vrij", name: "Hemelvaart" }, { from: "2027-05-07", to: "2027-05-07", kind: "opgelegd", name: "brug" }] });
+  const b = buildYear({ ...base, days: [{ from: "2027-05-06", to: "2027-05-06", kind: "vrij", name: "Hemelvaart" }, { from: "2027-01-08", to: "2027-01-08", kind: "geblokkeerd", name: "x" }] });
+  const rows = together(a, b);
+  // beste: do 6 t/m zo 9/5, alleen B vraagt vr 7/5 aan: 4 dagen samen vrij voor 1 verlofdag = ×8
+  assert.deepEqual(rows[0], { start: "2027-05-06", end: "2027-05-09", cost: 1, costs: [0, 1] });
+  assert.equal(togetherRatio(rows[0]), 8);
+  for (const w of rows) assert.deepEqual(w.costs, [requestDays(a, w).length, requestDays(b, w).length]);
+  assert.ok(rows.every((w) => w.costs[0] <= 5 && w.costs[1] <= 5));
+  assert.ok(!rows.some((w) => w.start <= "2027-01-08" && "2027-01-08" <= w.end && w.costs[1] > 0 && requestDays(b, w).includes("2027-01-08")));
+  assert.deepEqual(together(a, buildYear({ ...base, year: 2028, days: [] })), []);
+});
+
+test("plan als agenda (.ics)", async () => {
+  const { buildYear, planIcs } = await import("../plan.js");
+  const y = buildYear({ year: 2027, budget: 30, workdays: [0, 1, 2, 3, 4], days: [] });
+  const plan = [{ start: "2027-07-17", end: "2027-07-27", cost: 7, status: "aangevraagd", adjusted: true }];
+  const ics = planIcs(y, "Zoë, test", plan, "2026-12-18T12:34:56.000Z");
+  assert.ok(ics.startsWith("BEGIN:VCALENDAR\r\n") && ics.endsWith("END:VCALENDAR\r\n"));
+  assert.ok(ics.includes("DTSTART;VALUE=DATE:20270717\r\nDTEND;VALUE=DATE:20270728\r\n"));   // einde exclusief
+  assert.ok(ics.includes("UID:20270717-20270727-Zo-test@verlofmania"));
+  assert.ok(ics.includes("DTSTAMP:20261218T123456Z"));
+  assert.ok(ics.includes("SUMMARY:Verlof Zoë\\, test (aangevraagd\\, aangepast)"));
+  assert.ok(ics.split("\r\n").every((l) => l.length <= 75));
+  const unfolded = ics.replace(/\r\n /g, "");
+  assert.ok(unfolded.includes("DESCRIPTION:Aanvragen: ma 19/07 – vr 23/07\\, ma 26/07 – di 27/07\\n11 dagen vrij voor 7 verlofdagen"));
+});

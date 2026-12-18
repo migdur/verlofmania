@@ -121,3 +121,18 @@ dialog::backdrop { background: #0007; }
 .legend i.ask { color: #1b2330; }
 .menu .theme { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 2px; }
 .menu .theme select { padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+/* vandaag een kader (de kleur van de dag blijft zichtbaar); voorbije dagen vervaagd */
+.d.today, .legend i.today { box-shadow: inset 0 0 0 2px var(--text); font-weight: 700; }
+.d.past, .legend i.past { opacity: .35; }
+.listbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 8px 0 12px; }
+.listbar .hint { margin: 0; }
+.sort { color: var(--muted); font-size: .9rem; white-space: nowrap; }
+.sort select { margin-left: 4px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; }
+/* geblokkeerd: rode strepen over de dag (geen verlof mogelijk) */
+.d.blocked, .legend i.blocked { background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgba(198, 40, 40, .45) 4px 6px); }
+.card .warn { grid-column: 1 / -1; color: var(--danger); font-size: .9rem; }
+.partner { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; }
+/* afspraak uit je agenda: paarse lijn onderaan de dag */
+.d.event, .legend i.event { box-shadow: inset 0 -3px 0 #8e44ad; }
+.d.event.today { box-shadow: inset 0 0 0 2px var(--text), inset 0 -5px 0 #8e44ad; }
+.card .extra { grid-column: 1 / -1; font-size: .9rem; }

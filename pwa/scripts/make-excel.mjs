@@ -37,8 +37,8 @@ export function workbook({ name = "", budget = null, rows }) {
   }
   dagen.getColumn(1).numFmt = dagen.getColumn(2).numFmt = "dd/mm/yyyy";
   dagen.dataValidations.add("C2:C300", {
-    type: "list", allowBlank: true, formulae: ['"vrij,opgelegd"'], showErrorMessage: true,
-    errorTitle: "Soort", error: "Kies 'vrij' of 'opgelegd'.",
+    type: "list", allowBlank: true, formulae: ['"vrij,opgelegd,geblokkeerd"'], showErrorMessage: true,
+    errorTitle: "Soort", error: "Kies 'vrij', 'opgelegd' of 'geblokkeerd'.",
   });
 
   const uitleg = wb.addWorksheet("Uitleg");
@@ -50,6 +50,7 @@ export function workbook({ name = "", budget = null, rows }) {
     ["   Van / Tot: de datum, of bij een periode de eerste en laatste dag (bv. 19/07/2027 tot 23/07/2027). Tot mag leeg."],
     ["   Soort 'vrij': je bent vrij en het kost geen vakantiedag (feestdag, vervangdag, dag die je werkgever geeft)."],
     ["   Soort 'opgelegd': je werkgever legt een vakantiedag op (collectieve sluiting). Je bent vrij, maar hij gaat van je vakantiedagen af."],
+    ["   Soort 'geblokkeerd': een werkdag waarop je geen verlof kan of wil nemen (deadline, examens, collega met verlof). Voorstellen vermijden die dag."],
     ["   De wettelijke feestdagen staan er al in. Vult je werkgever een feestdag in het weekend aan met een vervangdag? Voeg die toe als 'vrij'."],
     ["   Weekends en je vaste vrije dagen moet je niet invullen."],
     ["3. Bewaar het bestand, bv. in een gedeelde map van Google Drive."],
