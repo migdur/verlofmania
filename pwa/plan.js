@@ -86,6 +86,27 @@ export function readWorkbook(wb) {
   return readProfile(fields, rows);
 }
 
+export function writeWorkbook(wb, data) {
+  // Het omgekeerde van readWorkbook: vakantiedagen, werkdagen en dagen terug in hetzelfde werkboek; opmaak en keuzelijst blijven staan
+  const sheet = (name) => wb.worksheets.find((s) => s.name.trim().toLowerCase() === name);
+  const profiel = sheet("profiel"), dagen = sheet("dagen");
+  const values = { vakantiedagen: data.budget, werkdagen: data.workdays.map((d) => WEEKDAYS[d]).join(" ") };
+  profiel.eachRow((r) => {
+    const k = String(r.getCell(1).text ?? "").trim().toLowerCase();
+    if (k in values) {
+      r.getCell(2).value = values[k];
+      delete values[k];
+    }
+  });
+  for (const [k, v] of Object.entries(values)) profiel.addRow([k[0].toUpperCase() + k.slice(1), v]); // rij ontbrak (werkdagen is optioneel)
+  const date = (s) => new Date(`${s}T00:00:00Z`);
+  for (let n = 2, last = Math.max(dagen.rowCount, data.days.length + 1); n <= last; n++) {
+    const d = data.days[n - 2], r = dagen.getRow(n);
+    [d ? date(d.from) : null, d && d.to !== d.from ? date(d.to) : null, d?.kind ?? null, d?.name ?? null].forEach((v, i) => (r.getCell(i + 1).value = v));
+    r.getCell(1).numFmt = r.getCell(2).numFmt = "dd/mm/yyyy";
+  }
+}
+
 export function buildYear({ year, budget, workdays, days }) {
   const free = new Map(), imposedAll = new Map(), blockedAll = new Map();
   const target = { vrij: free, opgelegd: imposedAll, geblokkeerd: blockedAll };

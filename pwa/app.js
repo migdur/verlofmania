@@ -2,7 +2,7 @@
 // Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat telefoons en desktop gelijk lopen.
 import {
   MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, blockedDays, buildYear, custom, day, decodeJoint, decodePlan, encodeJoint, encodePlan,
-  jointFile, key, label, length, mergePlans, overlapGroups, pair, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, requestDays, requestText, slug,
+  jointFile, key, label, length, mergePlans, overlapGroups, pair, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, readProfile, writeWorkbook, KINDS, requestDays, requestText, slug,
   sortRows, strategy, weekday, withCosts,
 } from "./plan.js";
 import * as drive from "./drive.js";
@@ -121,6 +121,91 @@ function pickFile() {
   $("file").value = "";
   $("file").click();
 }
+
+// ---- de Excel van een profiel bewerken en terug in Drive zetten
+
+let editing = null; // het profiel in het bewerkvenster
+
+async function driveExcel(p) {
+  // De Excel van dit profiel zoals hij nu in Drive staat
+  if (!p.source) throw new Error("alleen een Excel uit de Drive-map kan je hier bewerken");
+  if (!drive.connected()) await drive.signIn();
+  const f = (await drive.list()).find((x) => x.id === p.source.id);
+  if (!f) throw new Error("deze Excel staat niet meer in de Drive-map");
+  if (drive.isSheet(f)) throw new Error("dit is een Google Sheet, bewerk het in Google Sheets");
+  return f;
+}
+
+const dayRow = (d = {}) => `<div class="e-day">
+  <input type="date" value="${d.from || ""}" aria-label="Van"><input type="date" value="${d.to && d.to !== d.from ? d.to : ""}" aria-label="Tot">
+  <select aria-label="Soort">${KINDS.map((k) => `<option${k === d.kind ? " selected" : ""}>${k}</option>`).join("")}</select>
+  <input value="${escape(d.name || "")}" placeholder="Omschrijving" aria-label="Omschrijving">
+  <button type="button" class="e-del" aria-label="Rij verwijderen">×</button></div>`;
+
+function fillEdit({ budget, workdays, days }) {
+  $("e-budget").value = budget;
+  $("e-workdays").value = workdays.map((d) => WEEKDAYS[d]).join(" ");
+  $("e-days").innerHTML = days.map(dayRow).join("");
+  $("e-errors").hidden = true;
+}
+
+function editErrors(errors) {
+  $("e-errors").innerHTML = errors.map(escape).join("<br>");
+  $("e-errors").hidden = false;
+  $("e-errors").scrollIntoView({ block: "nearest" });
+}
+
+async function openEdit() {
+  const p = profile();
+  try {
+    const f = await driveExcel(p);
+    if (f.modifiedTime !== p.source.modified) await sync(false); // eerst de nieuwste versie
+    editing = p;
+    fillEdit(p.data);
+    $("edit").showModal();
+  } catch (e) {
+    toast(`Bewerken lukt niet: ${e.message}`);
+  }
+}
+
+async function saveEdit() {
+  const p = editing;
+  const rows = [...$("e-days").children].map((r) => [...r.querySelectorAll("input, select")].map((e) => e.value))
+    .filter(([from, , , desc]) => from || desc).map(([from, to, k, desc], i) => [i + 2, from, to, k, desc]);
+  const fields = { naam: p.data.name, jaar: String(p.data.year), vakantiedagen: $("e-budget").value, werkdagen: $("e-workdays").value };
+  const result = readProfile(fields, rows); // dezelfde controles als bij het inladen
+  if (result.errors.length) return editErrors(result.errors);
+  $("e-save").disabled = true;
+  try {
+    const f = await driveExcel(p);
+    if (f.modifiedTime !== p.source.modified) {
+      // niet overschrijven wat iemand anders intussen aanpaste
+      await sync(false);
+      fillEdit(p.data);
+      return editErrors(["De Excel werd intussen elders gewijzigd en is opnieuw ingeladen. Doe je wijziging opnieuw."]);
+    }
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await drive.download(f));
+    writeWorkbook(wb, result.data);
+    const { modifiedTime } = await drive.replace(f.id, await wb.xlsx.writeBuffer());
+    Object.assign(p, { data: result.data, warnings: result.warnings, source: { id: f.id, modified: modifiedTime } });
+    save();
+    $("edit").close();
+    toast("Excel bewaard in Drive");
+    render();
+  } catch (e) {
+    editErrors([`Opslaan mislukt: ${e.message}`]);
+  } finally {
+    $("e-save").disabled = false;
+  }
+}
+
+$("e-add").addEventListener("click", () => {
+  $("e-days").insertAdjacentHTML("beforeend", dayRow());
+  $("e-days").lastElementChild.querySelector("input").focus();
+});
+$("e-days").addEventListener("click", (e) => e.target.closest(".e-del")?.parentElement.remove());
+$("e-save").addEventListener("click", saveEdit);
 
 // ---- synchroniseren met de Drive-map
 
@@ -630,6 +715,7 @@ function setDest(k, cc) {
 
 const actions = {
   file: pickFile,
+  edit: openEdit,
   ics: exportIcs,
   agenda: readAgenda,
   sync: () => sync(true),

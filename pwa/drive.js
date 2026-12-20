@@ -17,6 +17,7 @@ export const enabled = () => !!CLIENT_ID;
 const valid = (scope) => !!tokens[scope] && Date.now() < tokens[scope].expires;
 export const connected = () => valid(SCOPE);
 // een Excel in de map is een profiel, behalve het lege sjabloon en het slotbestand (~$) van een open Excel
+export const isSheet = (f) => f.mimeType === SHEET;
 export const isExcel = (f) => (f.mimeType === SHEET || f.name.toLowerCase().endsWith(".xlsx")) && !/^(~\$|sjabloon)/i.test(f.name);
 
 function requestToken(scope) {
@@ -69,6 +70,13 @@ export async function upload(name, text, modifiedTime, id) {
   body.append("file", new Blob([text], { type: "application/json" }));
   const r = await call(`${UPLOAD}/files${id ? `/${id}` : ""}?uploadType=multipart&supportsAllDrives=true&fields=id,modifiedTime`,
     { method: id ? "PATCH" : "POST", body });
+  return r.json();
+}
+
+export async function replace(id, data) {
+  // Een bestaande Excel overschrijven (na bewerken in de app)
+  const r = await call(`${UPLOAD}/files/${id}?uploadType=media&supportsAllDrives=true&fields=id,modifiedTime`,
+    { method: "PATCH", headers: { "Content-Type": XLSX }, body: data });
   return r.json();
 }
 

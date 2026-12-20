@@ -93,11 +93,26 @@
       <button type="button" data-act="sync" data-needs-drive>Synchroniseren met Google Drive</button>
       <button type="button" data-act="agenda" data-needs-drive data-needs-profile>Agenda inlezen (Google Agenda)</button>
       <button type="button" data-act="ics" data-needs-profile>Mijn plan naar agenda (.ics)</button>
+      <button type="button" data-act="edit" data-needs-drive data-needs-profile>Excel <span class="pname"></span> bewerken</button>
       <button type="button" data-act="file">Excel uit een bestand inladen</button>
       <a href="sjabloon-2027.xlsx" download class="button">Leeg Excel-sjabloon downloaden</a>
       <button type="button" id="clear" data-act="clear" data-needs-profile class="danger">Mijn plan wissen</button>
       <button type="button" data-act="delete" data-needs-profile class="danger">Profiel <span class="pname"></span> verwijderen</button>
       <button value="close">Sluiten</button>
+    </form>
+  </dialog>
+
+  <dialog id="edit">
+    <form method="dialog" class="menu edit">
+      <h2>Excel <span class="pname"></span> bewerken</h2>
+      <label>Vakantiedagen <input id="e-budget" type="number" min="0" inputmode="numeric"></label>
+      <label>Werkdagen <input id="e-workdays" placeholder="ma di wo do vr"></label>
+      <p class="hint">Dagen: van, tot (optioneel), soort en omschrijving</p>
+      <div id="e-days"></div>
+      <button type="button" id="e-add">+ Dag toevoegen</button>
+      <p id="e-errors" class="danger" hidden></p>
+      <button type="button" id="e-save" class="primary">Opslaan in Drive</button>
+      <button value="close">Annuleren</button>
     </form>
   </dialog>
 
