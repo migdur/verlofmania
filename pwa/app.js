@@ -18,7 +18,7 @@ const $ = (id) => document.getElementById(id);
 let store = load();
 let kind = "bridges", selected = null, year = null, syncing = false, partnerId = null;
 // per toestel: feestdagen per land en jaar, bestemming per strategie, de landenlijst en de ingelezen agenda per jaar (niet naar Drive)
-const HOLIDAYS = "verlofmania-feestdagen", DESTS = "verlofmania-bestemmingen", COUNTRIES = "verlofmania-landen", AGENDA = "verlofmania-agenda";
+const SCHOOL = "verlofmania-schoolvakanties", HOLIDAYS = "verlofmania-feestdagen", DESTS = "verlofmania-bestemmingen", COUNTRIES = "verlofmania-landen", AGENDA = "verlofmania-agenda";
 const local = (k, fallback) => {
   try {
     return JSON.parse(localStorage.getItem(k)) || fallback;
@@ -32,6 +32,7 @@ const keep = (k, v) => {
   } catch {} // privévenster: dan alleen tot de app sluit
 };
 let holidays = local(HOLIDAYS, {}), dests = local(DESTS, {}), countries = local(COUNTRIES, []), agenda = local(AGENDA, {});
+let school = local(SCHOOL, {}), quiet = local("verlofmania-zonder-schoolvakanties", false);
 let samen = local("verlofmania-samen", false), picked = { from: "", to: "" }; // picked: de dagen van Zelf plannen
 const loading = new Set();
 let sort = (() => {
@@ -292,7 +293,10 @@ function suggestions(p) {
     return w ? [w] : [];
   }
   const c = rowsCache.get(v) ?? rowsCache.set(v, {}).get(v);
-  return (c[kind] ??= strategy(v, kind));
+  if (!quiet) return (c[kind] ??= strategy(v, kind));
+  // zonder schoolvakanties: die periodes vallen weg vóór de strategie rekent, zodat ook een jaarplan eromheen plant
+  const avoid = busy(dests[kind], v.year), id = `${kind}|${dests[kind] || ""}|${avoid.length}`; // nieuwe sleutel zodra de vakanties binnen zijn
+  return (c[id] ??= strategy({ ...v, windows: v.windows.filter((w) => !avoid.some((h) => h.from <= w.end && h.to >= w.start)) }, kind));
 }
 
 // ---- tekenen
@@ -313,7 +317,8 @@ function render() {
   const q = mate(p);
   renderSummary(p);
   $("chips").innerHTML = STRATEGIES.map(([k, t]) => `<button data-kind="${k}" aria-pressed="${k === kind}">${k === "mine" && q ? "Ons plan" : t}</button>`).join("");
-  $("hint").textContent = STRATEGIES.find(([k]) => k === kind)[2] + (q ? ` Samen met ${q.name}: dagen waarop jullie allebei vrij zijn, en wat elk moet aanvragen.` : "");
+  $("hint").textContent = STRATEGIES.find(([k]) => k === kind)[2] + (q ? ` Samen met ${q.name}: dagen waarop jullie allebei vrij zijn, en wat elk moet aanvragen.` : "")
+    + (quiet && kind !== "mine" && kind !== "custom" ? ` Zonder periodes in de schoolvakanties${dests[kind] && dests[kind] !== "BE" ? ` van Vlaanderen en ${countryName(dests[kind])}` : ""}.` : "");
   $("clear").textContent = q ? "Ons plan wissen" : "Mijn plan wissen";
   renderBar(p);
   $("ask-me").textContent = q ? `${p.name} vraagt aan` : "aanvragen";
@@ -334,6 +339,8 @@ function renderBar(p) {
   $("partner").hidden = !mate(p) || others.length < 2;
   $("partner").innerHTML = others.map((id) => `<option value="${id}" ${id === partnerId ? "selected" : ""}>${escape(store.profiles[id].name)}</option>`).join("");
   $("dest-bar").hidden = kind === "mine"; // in het plan heeft elke periode haar eigen bestemming
+  $("quiet-bar").hidden = kind === "mine" || kind === "custom";
+  $("quiet").checked = quiet;
   $("dest").innerHTML = destOptions(dests[kind] || "");
   $("custom").hidden = kind !== "custom";
   for (const id of ["from", "to"]) Object.assign($(id), { min: `${year.year}-01-01`, max: `${year.year}-12-31`, value: picked[id] });
@@ -402,8 +409,51 @@ function destHolidays(cc, y) {
   return holidays[cc]?.[y] || [];
 }
 
+// ---- schoolvakanties (OpenHolidays): drukte en hogere prijzen, hier en op de bestemming
+
+const SCHOOL_COUNTRIES = ["AD", "AL", "AT", "BE", "BG", "BR", "BY", "CH", "CZ", "DE", "EE", "ES", "FR", "HR", "HU", "IE", "IT", "LI", "LT", "LU",
+  "LV", "MC", "MD", "MT", "MX", "NL", "PL", "PT", "RO", "RS", "SE", "SI", "SK", "SM", "VA", "ZA"]; // wat openholidaysapi.org/Countries kent
+const HOME = "BE-NL"; // shortcut: de schoolvakanties van Vlaanderen; een instelling maken als iemand van een andere gemeenschap de app gebruikt
+
+function schoolHolidays(cc, y) {
+  // De schoolvakanties van een land dat jaar: [{from, to, name, nationwide, groups}], de eerste keer opgehaald en daarna bewaard
+  if (!SCHOOL_COUNTRIES.includes(cc)) return [];
+  const id = `school-${cc}-${y}`;
+  if (!school[cc]?.[y] && !loading.has(id)) {
+    loading.add(id);
+    fetch(`https://openholidaysapi.org/SchoolHolidays?countryIsoCode=${cc}&validFrom=${y}-01-01&validTo=${y}-12-31`, { headers: { accept: "application/json" } })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((list) => {
+        const text = (names) => (names.find((n) => n.language === "NL") || names.find((n) => n.language === "EN") || names[0])?.text || "schoolvakantie";
+        (school[cc] ??= {})[y] = list.map((h) => ({ from: h.startDate, to: h.endDate, name: text(h.name), nationwide: !!h.nationwide,
+          groups: [...(h.groups || []), ...(h.subdivisions || [])].map((g) => g.code) }));
+        keep(SCHOOL, school);
+        render();
+      })
+      .catch(() => toast(`Schoolvakanties van ${countryName(cc)} ophalen lukt niet (offline?)`))
+      .finally(() => loading.delete(id));
+  }
+  return school[cc]?.[y] || [];
+}
+
+const homeSchool = (y) => schoolHolidays("BE", y).filter((h) => h.nationwide || h.groups.includes(HOME));
+// wat 'Zonder schoolvakanties' vermijdt: de Vlaamse, en die van het hele bestemmingsland (regionale zouden bv. in Duitsland de hele zomer schrappen)
+const busy = (cc, y) => [...homeSchool(y), ...(cc && cc !== "BE" ? schoolHolidays(cc, y).filter((h) => h.nationwide) : [])];
+const range = (h) => (h.from === h.to ? day(h.from) : `${day(h.from)} – ${day(h.to)}`);
+
 function extraLines(w, cc) {
-  const lines = [];
+  const lines = [], during = (h) => h.from <= w.end && h.to >= w.start;
+  const home = homeSchool(year.year).filter(during);
+  if (home.length) lines.push(`<div class="extra">🎒 <b>Schoolvakantie:</b> ${home.map((h) => `${escape(h.name)} (${range(h)})`).join(", ")}</div>`);
+  if (cc && cc !== "BE") {
+    // per naam één keer; '(regio)' als die vakantie maar in een deel van het land valt
+    const there = new Map();
+    for (const h of schoolHolidays(cc, year.year).filter(during)) there.set(h.name, there.get(h.name) || h.nationwide);
+    if (there.size) {
+      const names = [...there].map(([n, all]) => `${escape(n)}${all ? "" : " (regio)"}`);
+      lines.push(`<div class="extra">🎒 <b>Schoolvakantie ${escape(countryName(cc))}:</b> ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` +${names.length - 3} meer` : ""}</div>`);
+    }
+  }
   const hol = destHolidays(cc, year.year).filter((h) => h.date >= w.start && h.date <= w.end);
   if (hol.length) {
     lines.push(`<div class="extra">🌍 <b>${escape(countryName(cc))}:</b> ${hol.map((h) => `${day(h.date)} ${escape(h.name)}${h.regional ? " (regio)" : ""}`).join(", ")}</div>`);
@@ -664,6 +714,12 @@ $("sort").addEventListener("change", (e) => {
   render();
 });
 // bestemming per strategie (de lijst bovenaan) en per periode in het plan (de lijst op de kaart)
+$("quiet").addEventListener("change", (e) => {
+  quiet = e.target.checked;
+  keep("verlofmania-zonder-schoolvakanties", quiet);
+  selected = null;
+  render();
+});
 $("dest").addEventListener("change", (e) => {
   dests[kind] = e.target.value;
   keep(DESTS, dests);
