@@ -149,3 +149,10 @@ dialog::backdrop { background: #0007; }
   content: ""; position: absolute; top: 2px; left: 3px; width: 6px; height: 6px; border-radius: 50%; background: #d63384;
 }
 .card .mini-legend { grid-column: 1 / -1; margin: 6px 0 0; }
+.edit label { display: grid; gap: 4px; }
+.edit input, .edit select { padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; min-width: 0; }
+.e-day { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.e-day select { order: 2; }
+.e-day input:nth-of-type(3) { order: 3; grid-column: span 2; }
+.edit .e-del { order: 1; width: auto; padding: 4px 12px; text-align: center; }
+#edit { max-height: 90vh; }

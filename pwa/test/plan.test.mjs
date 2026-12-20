@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import ExcelJS from "exceljs";
-import { buildYear, bridges, easter, key, length, parseDate, plan, readProfile, readWorkbook } from "../plan.js";
+import { buildYear, bridges, easter, key, length, parseDate, plan, readProfile, readWorkbook, writeWorkbook } from "../plan.js";
 import { ugent, workbook } from "../scripts/make-excel.mjs";
 
 const fromExcel = async (wb) => {
@@ -194,4 +194,17 @@ test("overlappende periodes van twee plannen groeperen", async () => {
   // ketting: één lange periode van haar overlapt twee korte van mij
   const g = overlapGroups([{ start: "2027-07-01", end: "2027-07-04" }, { start: "2027-07-10", end: "2027-07-20" }], [{ start: "2027-07-03", end: "2027-07-12" }]);
   assert.deepEqual(g.map((x) => [x.start, x.end, x.a.length, x.b.length]), [["2027-07-01", "2027-07-20", 2, 1]]);
+});
+
+test("excel bewerken en terugschrijven", async () => {
+  const wb = workbook({ name: "Miguel", budget: 38, rows: ugent });
+  const { data } = await fromExcel(wb);
+  const days = [...data.days.slice(1), { from: "2027-08-02", to: "2027-08-04", kind: "geblokkeerd", name: "Deadline" }];
+  writeWorkbook(wb, { ...data, budget: 30, workdays: [0, 1, 3, 4], days });
+  const back = await fromExcel(wb);
+  assert.deepEqual(back.errors, []);
+  assert.equal(back.data.name, "Miguel");
+  assert.equal(back.data.budget, 30);
+  assert.deepEqual(back.data.workdays, [0, 1, 3, 4]);
+  assert.deepEqual(back.data.days, days); // de eerste rij is weg, de lege rij op het einde telt niet mee
 });
