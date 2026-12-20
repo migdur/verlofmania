@@ -184,3 +184,14 @@ test("gezamenlijk plan, bestemming en samenvoegen", async () => {
   const theirs = [{ start: "2027-07-02", end: "2027-07-05", cost: 2 }], mine = [own[0], { start: "2027-09-01", end: "2027-09-02", cost: 2 }];
   assert.deepEqual(mergePlans(mine, theirs), [theirs[0], mine[1]]);
 });
+
+test("overlappende periodes van twee plannen groeperen", async () => {
+  const { overlapGroups } = await import("../plan.js");
+  const mine = [{ start: "2027-05-01", end: "2027-05-09" }, { start: "2027-10-30", end: "2027-11-07" }, { start: "2027-03-01", end: "2027-03-07" }];
+  const hers = [{ start: "2027-05-01", end: "2027-05-17" }, { start: "2027-10-30", end: "2027-11-15" }, { start: "2027-08-01", end: "2027-08-08" }];
+  assert.deepEqual(overlapGroups(mine, hers).map((g) => [g.start, g.end, g.a.length, g.b.length]),
+    [["2027-05-01", "2027-05-17", 1, 1], ["2027-10-30", "2027-11-15", 1, 1]]);
+  // ketting: één lange periode van haar overlapt twee korte van mij
+  const g = overlapGroups([{ start: "2027-07-01", end: "2027-07-04" }, { start: "2027-07-10", end: "2027-07-20" }], [{ start: "2027-07-03", end: "2027-07-12" }]);
+  assert.deepEqual(g.map((x) => [x.start, x.end, x.a.length, x.b.length]), [["2027-07-01", "2027-07-20", 2, 1]]);
+});

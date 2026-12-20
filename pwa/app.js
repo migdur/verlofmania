@@ -2,7 +2,7 @@
 // Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat telefoons en desktop gelijk lopen.
 import {
   MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, blockedDays, buildYear, custom, day, decodeJoint, decodePlan, encodeJoint, encodePlan,
-  jointFile, key, label, length, mergePlans, pair, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, requestDays, requestText, slug,
+  jointFile, key, label, length, mergePlans, overlapGroups, pair, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, requestDays, requestText, slug,
   sortRows, strategy, togetherRatio, weekday, withCosts,
 } from "./plan.js";
 import * as drive from "./drive.js";
@@ -218,19 +218,20 @@ function jointOf(p, q) {
 }
 
 function migrate() {
-  // Vroeger zette 'Beiden plannen' een periode in twee losse plannen: dezelfde periode bij allebei wordt één gezamenlijke periode
+  // Vroeger zette 'Beiden plannen' een periode in twee losse plannen. Overlappende periodes van een koppel worden één gezamenlijke
+  // periode over alle dagen van beide (met de dagen die iemand er later bij nam).
   const touched = new Set();
   for (const [p, q] of allPairs()) {
     const J = jointOf(p, q);
-    for (const w of [...p.plan]) {
-      const u = q.plan.find((x) => x.start === w.start && x.end === w.end);
-      if (!u) continue;
-      if (!J.plan.some((x) => x.start <= w.end && w.start <= x.end)) {
-        J.plan.push({ start: w.start, end: w.end, status: { [who(p)]: w.status, [who(q)]: u.status },
-          ...(w.adjusted || u.adjusted ? { adjusted: true } : {}), ...(w.dest || u.dest ? { dest: w.dest || u.dest } : {}) });
+    for (const g of overlapGroups(p.plan, q.plan)) {
+      const all = [...g.a, ...g.b];
+      if (!J.plan.some((x) => overlaps(x, g))) {
+        J.plan.push({ start: g.start, end: g.end, status: { [who(p)]: g.a[0].status || STATUSES[0], [who(q)]: g.b[0].status || STATUSES[0] },
+          ...(all.some((w) => w.adjusted || w.start !== g.start || w.end !== g.end) ? { adjusted: true } : {}),
+          ...(all.find((w) => w.dest) ? { dest: all.find((w) => w.dest).dest } : {}) });
       }
-      p.plan.splice(p.plan.indexOf(w), 1);
-      q.plan.splice(q.plan.indexOf(u), 1);
+      p.plan = p.plan.filter((w) => !g.a.includes(w));
+      q.plan = q.plan.filter((w) => !g.b.includes(w));
       touched.add(p).add(q).add(J);
     }
   }
