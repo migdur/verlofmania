@@ -1,5 +1,5 @@
 // Offline: de app zelf uit de cache, nieuwe versie bij de volgende start. Verhoog VERSION bij elke wijziging.
-const VERSION = "verlofmania-11";
+const VERSION = "verlofmania-12";
 const FILES = ["./", "index.html", "style.css", "app.js", "plan.js", "drive.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
   "vendor/exceljs.min.js", "sjabloon-2027.xlsx"];
 

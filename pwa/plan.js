@@ -295,6 +295,20 @@ export function decodeJoint(text) {
   }
 }
 
+export function overlapGroups(a, b) {
+  // Periodes uit twee plannen die (via elkaar) overlappen, als groepen met minstens één periode uit elk plan: [{start, end, a: [..], b: [..]}]
+  const items = [...a.map((w) => [w, "a"]), ...b.map((w) => [w, "b"])].sort(([x], [y]) => (x.start < y.start ? -1 : 1));
+  const groups = [];
+  for (const [w, side] of items) {
+    const g = groups.at(-1);
+    if (g && w.start <= g.end) {
+      g[side].push(w);
+      if (w.end > g.end) g.end = w.end;
+    } else groups.push({ start: w.start, end: w.end, a: [], b: [], [side]: [w] });
+  }
+  return groups.filter((g) => g.a.length && g.b.length);
+}
+
 export function mergePlans(mine, theirs) {
   // Beide kanten gewijzigd sinds de vorige synchronisatie: hun versie, plus mijn periodes die daar niet mee overlappen.
   // Liever een gewiste periode terug dan een nieuwe kwijt.
