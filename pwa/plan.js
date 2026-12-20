@@ -98,14 +98,36 @@ export function buildYear({ year, budget, workdays, days }) {
   const work = all.filter((s) => isWork(s) && !free.has(s) && !imposed.has(s));
   const blocked = new Map([...blockedAll].filter(([s]) => work.includes(s))); // alleen werkdagen kunnen geblokkeerd zijn
   // shortcut: periodes stoppen op 1/1 en 31/12, ook als een vakantie doorloopt in het andere jaar
-  const y = { year, budget, workdays, free, imposed, blocked, all, work, windows: [], available: budget - imposed.size };
-  for (let i = 0; i < work.length; i++) {
-    for (let k = 1; k <= MAX_COST && i + k <= work.length; k++) {
-      if (blocked.has(work[i + k - 1])) break; // een periode die een geblokkeerde dag zou vragen, kan niet
-      y.windows.push(windowAt(y, i, k));
+  const y = { year, budget, workdays, free, imposed, blocked, all, work, available: budget - imposed.size };
+  y.windows = windowsOf(y);
+  return y;
+}
+
+function windowsOf(y) {
+  // Alle periodes rond 1 tot MAX_COST aaneengesloten werkdagen
+  const out = [];
+  for (let i = 0; i < y.work.length; i++) {
+    for (let k = 1; k <= MAX_COST && i + k <= y.work.length; k++) {
+      if (y.blocked.has(y.work[i + k - 1])) break; // een periode die een geblokkeerde dag zou vragen, kan niet
+      out.push(windowAt(y, i, k));
     }
   }
-  return y;
+  return out;
+}
+
+export function pair(a, b) {
+  // Twee profielen met hetzelfde jaar als één jaar: een werkdag is een dag waarop minstens één van beiden werkt.
+  // Elke periode krijgt costs = [verlofdagen a, verlofdagen b]; cost = samen.
+  const aw = new Set(a.work), bw = new Set(b.work);
+  const j = { year: a.year, all: a.all, work: a.all.filter((s) => aw.has(s) || bw.has(s)), blocked: new Map([...a.blocked, ...b.blocked]),
+    people: [a, b], available: a.available + b.available };
+  j.windows = windowsOf(j).map((w) => withCosts(j, w));
+  return j;
+}
+
+export function withCosts(j, w) {
+  const costs = j.people.map((y) => requestDays(y, w).length);
+  return { start: w.start, end: w.end, cost: costs[0] + costs[1], costs };
 }
 
 function windowAt(y, i, k) {
@@ -119,7 +141,16 @@ export function adjust(y, w, edge, delta) {
   if (!days.length) return null;
   let i = y.work.indexOf(days[0]), k = days.length + delta;
   if (edge === "start") i -= delta;
-  return k >= 1 && i >= 0 && i + k <= y.work.length ? windowAt(y, i, k) : null;
+  if (!(k >= 1 && i >= 0 && i + k <= y.work.length)) return null;
+  return y.people ? withCosts(y, windowAt(y, i, k)) : windowAt(y, i, k);
+}
+
+export function custom(y, from, to) {
+  // Zelf gekozen dagen, aangevuld met de vrije dagen ervoor en erna zoals elk voorstel; null als je dan al vrij bent
+  const days = y.work.filter((s) => s >= from && s <= to);
+  if (!days.length) return null;
+  const w = windowAt(y, y.work.indexOf(days[0]), days.length);
+  return y.people ? withCosts(y, w) : w;
 }
 
 export function label(y, w) {
@@ -151,30 +182,13 @@ export function requestText(days) {
 export const togetherRatio = (w) => (2 * length(w)) / w.cost;
 
 export function together(a, b, top = 40) {
-  // Periodes waarin twee mensen met hetzelfde jaar allebei vrij zijn. Elk vraagt zijn eigen werkdagen erin aan (max. 5);
-  // samen-rendement = vrije dagen per persoon per verlofdag, dus op dezelfde schaal als het rendement van één persoon.
-  if (a.year !== b.year) return [];
-  const aw = new Set(a.work), bw = new Set(b.work);
-  const days = a.all.filter((s) => aw.has(s) || bw.has(s)); // dagen waarop minstens één van beiden werkt
-  const out = [];
-  for (let i = 0; i < days.length; i++) {
-    let ca = 0, cb = 0;
-    for (let k = 1; k <= MAX_COST && i + k <= days.length; k++) {
-      const s = days[i + k - 1];
-      if (a.blocked.has(s) || b.blocked.has(s)) break;
-      ca += aw.has(s);
-      cb += bw.has(s);
-      if (ca > 5 || cb > 5) break;
-      const start = i ? add(days[i - 1], 1) : a.all[0], end = i + k < days.length ? add(days[i + k], -1) : a.all.at(-1);
-      out.push({ start, end, cost: ca + cb, costs: [ca, cb] });
-    }
-  }
-  return out.sort((x, y) => togetherRatio(y) - togetherRatio(x) || length(y) - length(x) || (x.start < y.start ? -1 : 1)).slice(0, top);
+  // Brugdagen voor twee: elk vraagt zijn eigen werkdagen aan (max. 5); samen-rendement = vrije dagen per persoon per verlofdag
+  return a.year === b.year ? bridges(pair(a, b), top) : [];
 }
 
 export function bridges(y, top = 40) {
   // Hoogste rendement eerst: korte aanvragen die feestdagen aan een weekend koppelen
-  return y.windows.filter((w) => w.cost <= 5)
+  return y.windows.filter((w) => (w.costs || [w.cost]).every((c) => c <= 5))
     .sort((a, b) => ratio(b) - ratio(a) || length(b) - length(a) || (a.start < b.start ? -1 : 1)).slice(0, top);
 }
 
@@ -189,6 +203,7 @@ export function longest(y) {
 }
 
 export function plan(y, periods, budget = y.available) {
+  // shortcut: voor twee (pair) telt één gezamenlijk budget, dus één van beiden kan over zijn budget gaan; de app toont dat in het rood
   // Hoogstens `periods` losse periodes, samen hoogstens `budget` verlofdagen, zo veel mogelijk dagen vrij
   const B = Math.max(0, budget), P = periods, S = (B + 1) * (P + 1);
   const ws = [...y.windows].sort((a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0));
@@ -237,7 +252,7 @@ export const planFile = (data) => `plan-${profileKey(data)}.json`;
 export function encodePlan(data, plan) {
   const periodes = [...plan].sort((a, b) => (a.start < b.start ? -1 : 1))
     .map((w) => ({ van: w.start, tot: w.end, verlofdagen: w.cost, status: STATUSES.includes(w.status) ? w.status : STATUSES[0],
-      ...(w.adjusted ? { aangepast: true } : {}) }));
+      ...(w.adjusted ? { aangepast: true } : {}), ...(w.dest ? { bestemming: w.dest } : {}) }));
   return JSON.stringify({ profiel: data.name, jaar: data.year, periodes }, null, 2) + "\n";
 }
 
@@ -248,10 +263,42 @@ export function decodePlan(text) {
     return JSON.parse(text).periodes
       .filter((x) => iso.test(x.van) && iso.test(x.tot) && x.van <= x.tot && Number.isInteger(x.verlofdagen) && x.verlofdagen > 0)
       .map((x) => ({ start: x.van, end: x.tot, cost: x.verlofdagen, status: STATUSES.includes(x.status) ? x.status : STATUSES[0],
-        ...(x.aangepast === true ? { adjusted: true } : {}) }));
+        ...(x.aangepast === true ? { adjusted: true } : {}), ...dest(x) }));
   } catch {
     return null;
   }
+}
+
+const dest = (x) => (/^[A-Z]{2}$/.test(x.bestemming) ? { dest: x.bestemming } : {});
+
+// ---- het gezamenlijke plan van twee profielen: samen-<NaamA>-<NaamB>-<Jaar>.json, één bron voor beide toestellen.
+// Wat elk moet aanvragen volgt uit zijn eigen Excel; de status is per persoon: {"Miguel": "gepland", "Annelies": "aangevraagd"}
+
+export const jointFile = (a, b) => `samen-${[slug(a.name), slug(b.name)].sort().join("-")}-${a.year}.json`;
+
+export function encodeJoint(names, year, plan) {
+  const periodes = [...plan].sort((a, b) => (a.start < b.start ? -1 : 1)).map((w) => ({ van: w.start, tot: w.end, status: w.status,
+    ...(w.adjusted ? { aangepast: true } : {}), ...(w.dest ? { bestemming: w.dest } : {}) }));
+  return JSON.stringify({ profielen: names, jaar: year, periodes }, null, 2) + "\n";
+}
+
+export function decodeJoint(text) {
+  try {
+    const iso = /^\d{4}-\d\d-\d\d$/;
+    return JSON.parse(text).periodes.filter((x) => iso.test(x.van) && iso.test(x.tot) && x.van <= x.tot).map((x) => ({
+      start: x.van, end: x.tot,
+      status: Object.fromEntries(Object.entries(x.status || {}).filter(([, v]) => STATUSES.includes(v))),
+      ...(x.aangepast === true ? { adjusted: true } : {}), ...dest(x),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export function mergePlans(mine, theirs) {
+  // Beide kanten gewijzigd sinds de vorige synchronisatie: hun versie, plus mijn periodes die daar niet mee overlappen.
+  // Liever een gewiste periode terug dan een nieuwe kwijt.
+  return [...theirs, ...mine.filter((w) => !theirs.some((x) => x.start <= w.end && w.start <= x.end))];
 }
 
 export const STRATEGIES = [
@@ -261,7 +308,7 @@ export const STRATEGIES = [
   ["plan4", "Jaarplan 4", "Een vakantie per seizoen."],
   ["plan6", "Jaarplan 6", "Om de 2 maanden er even tussenuit."],
   ["plan10", "Jaarplan 10", "Alle bruggen pakken plus enkele langere periodes."],
-  ["together", "Samen vrij", "Periodes waarin jullie allebei vrij zijn, met zo weinig mogelijk verlofdagen samen."],
+  ["custom", "Zelf plannen", "Kies zelf je dagen: de vrije dagen ervoor en erna, het rendement en wat je moet aanvragen volgen vanzelf."],
   ["mine", "Mijn plan", "Wat je zelf hebt gekozen."],
 ];
 
