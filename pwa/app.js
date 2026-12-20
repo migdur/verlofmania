@@ -3,7 +3,7 @@
 import {
   MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, blockedDays, buildYear, custom, day, decodeJoint, decodePlan, encodeJoint, encodePlan,
   jointFile, key, label, length, mergePlans, overlapGroups, pair, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, requestDays, requestText, slug,
-  sortRows, strategy, togetherRatio, weekday, withCosts,
+  sortRows, strategy, weekday, withCosts,
 } from "./plan.js";
 import * as drive from "./drive.js";
 
@@ -453,14 +453,16 @@ function renderList(p) {
 function card(p, v, w) {
   const k = key(w), e = entryFor(p, w), q = v.people && mate(p);
   const people = q ? [[p, v.people[0], w.costs[0]], [q, v.people[1], w.costs[1]]] : [[p, year, w.cost]];
-  const r = q ? togetherRatio(w) : ratio(w), blocked = blockedDays(v, w), cc = e ? e.dest || "" : dests[kind] || "";
+  const blocked = blockedDays(v, w), cc = e ? e.dest || "" : dests[kind] || "";
   const labels = [...new Set(people.flatMap(([, y]) => label(y, w).split(", ")).filter(Boolean))].join(", ");
-  const asks = people.map(([x, y, n]) => `<div class="request"><b>${q ? escape(x.name) : "Aanvragen"}:</b> ${n ? requestText(requestDays(y, w)) : "niets, al vrij"}</div>`).join("");
+  // rendement per persoon: dagen vrij ÷ eigen verlofdagen
+  const shown = (r) => `<span class="ratio ${r >= 2 ? "good" : ""}">×${r.toFixed(1).replace(".", ",")}</span>`;
+  const asks = people.map(([x, y, n]) => `<div class="request"><b>${q ? escape(x.name) : "Aanvragen"}:</b> ${!q ? "" : n
+    ? `${n} verlofdag${n > 1 ? "en" : ""} · ${shown(length(w) / n)} · ` : ""}${n ? requestText(requestDays(y, w)) : "niets, al vrij"}</div>`).join("");
   return `<article class="card ${e ? "in-plan" : ""} ${k === selected ? "selected" : ""}" data-key="${k}">
     <div class="when">${day(w.start)} → ${day(w.end)}</div>
     <button class="toggle" data-toggle="${k}">${e ? (q ? "✓ Samen in plan" : "✓ In plan") : q ? "+ Samen plannen" : "+ Plan"}</button>
-    <div><b>${length(w)} dagen ${q ? "samen " : ""}vrij</b> voor ${q ? `${w.costs[0]} + ${w.costs[1]} verlofdagen` : `${w.cost} verlofdag${w.cost > 1 ? "en" : ""}`}
-      · <span class="ratio ${r >= 2 ? "good" : ""}">×${r.toFixed(1).replace(".", ",")}</span></div>
+    <div><b>${length(w)} dagen ${q ? "samen vrij</b>" : `vrij</b> voor ${w.cost} verlofdag${w.cost > 1 ? "en" : ""} · ${shown(ratio(w))}`}</div>
     ${asks}
     ${blocked.length ? `<div class="warn">⚠ Bevat een geblokkeerde dag: ${requestText(blocked)}</div>` : ""}
     <div class="names">${escape(labels)}</div>${extraLines(w, cc)}
