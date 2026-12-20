@@ -151,3 +151,36 @@ test("plan als agenda (.ics)", async () => {
   const unfolded = ics.replace(/\r\n /g, "");
   assert.ok(unfolded.includes("DESCRIPTION:Aanvragen: ma 19/07 – vr 23/07\\, ma 26/07 – di 27/07\\n11 dagen vrij voor 7 verlofdagen"));
 });
+
+test("samen als modus: jaarplan, zelf plannen en aanpassen voor twee", async () => {
+  const { adjust, buildYear, custom, pair, plan, requestDays, strategy } = await import("../plan.js");
+  const base = { year: 2027, budget: 30, workdays: [0, 1, 2, 3, 4] };
+  const a = buildYear({ ...base, days: [{ from: "2027-05-06", to: "2027-05-07", kind: "vrij", name: "Hemelvaart" }] });
+  const b = buildYear({ ...base, workdays: [0, 1, 2, 3], days: [] }); // B werkt niet op vrijdag
+  const j = pair(a, b);
+  for (const w of j.windows.slice(0, 300)) assert.deepEqual(w.costs, [requestDays(a, w).length, requestDays(b, w).length]);
+  const p4 = plan(j, 4);
+  assert.ok(p4.length <= 4 && p4.reduce((s, w) => s + w.cost, 0) <= a.available + b.available);
+  assert.deepEqual(strategy(j, "plan4"), p4);
+  // zelf gekozen: ma 3 t/m do 6/5 (A is do 6 vrij), aangevuld tot het weekend ervoor en erna (vr 7 vrij voor allebei)
+  const w = custom(j, "2027-05-03", "2027-05-06");
+  assert.deepEqual(w, { start: "2027-05-01", end: "2027-05-09", cost: 7, costs: [3, 4] });
+  assert.equal(custom(a, "2027-05-08", "2027-05-09"), null); // weekend: geen verlof nodig
+  assert.deepEqual(custom(a, "2027-05-04", "2027-05-04"), { start: "2027-05-04", end: "2027-05-04", cost: 1 });
+  assert.deepEqual(adjust(j, w, "end", 1), { start: "2027-05-01", end: "2027-05-10", cost: 9, costs: [4, 5] });
+});
+
+test("gezamenlijk plan, bestemming en samenvoegen", async () => {
+  const { decodeJoint, decodePlan, encodeJoint, encodePlan, jointFile, mergePlans } = await import("../plan.js");
+  assert.equal(jointFile({ name: "Miguel", year: 2027 }, { name: "Annelies", year: 2027 }), "samen-Annelies-Miguel-2027.json");
+  const plan = [{ start: "2027-05-01", end: "2027-05-09", status: { Miguel: "aangevraagd", Annelies: "gepland" }, dest: "ES", adjusted: true }];
+  assert.deepEqual(decodeJoint(encodeJoint(["Miguel", "Annelies"], 2027, plan)), plan);
+  assert.deepEqual(decodeJoint('{"periodes":[{"van":"2027-05-01","tot":"2027-05-02","status":{"x":"ziek"},"bestemming":"spanje"}]}'),
+    [{ start: "2027-05-01", end: "2027-05-02", status: {} }]);
+  assert.equal(decodeJoint("kapot"), null);
+  const own = [{ start: "2027-07-01", end: "2027-07-04", cost: 2, status: "gepland", dest: "FR" }];
+  assert.deepEqual(decodePlan(encodePlan({ name: "x", year: 2027 }, own)), own);
+  // mijn nieuwe periode blijft, hun versie wint bij overlap
+  const theirs = [{ start: "2027-07-02", end: "2027-07-05", cost: 2 }], mine = [own[0], { start: "2027-09-01", end: "2027-09-02", cost: 2 }];
+  assert.deepEqual(mergePlans(mine, theirs), [theirs[0], mine[1]]);
+});

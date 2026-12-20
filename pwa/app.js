@@ -1,8 +1,9 @@
 // Verlofmania PWA: profielen in localStorage, dagen uit een Excel per profiel, voorstellen uit plan.js.
 // Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat telefoons en desktop gelijk lopen.
 import {
-  MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, blockedDays, buildYear, day, decodePlan, encodePlan, key, label, length, planFile,
-  SORTS, planIcs, profileKey, ratio, readWorkbook, requestDays, requestText, sortRows, strategy, together, togetherRatio, weekday,
+  MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, blockedDays, buildYear, custom, day, decodeJoint, decodePlan, encodeJoint, encodePlan,
+  jointFile, key, label, length, mergePlans, pair, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, requestDays, requestText, slug,
+  sortRows, strategy, togetherRatio, weekday, withCosts,
 } from "./plan.js";
 import * as drive from "./drive.js";
 
@@ -11,12 +12,13 @@ const STORE = "verlofmania";
 const TODAY = new URLSearchParams(location.search).get("vandaag") || new Date().toLocaleDateString("sv-SE");
 const $ = (id) => document.getElementById(id);
 
-// {current, profiles: {id: {name, key, data, warnings, plan: [{start, end, cost, status}], updated, source: {id, modified}}}}
-// updated = tijdstip van de laatste planwijziging; de nieuwste kant wint bij het synchroniseren
+// {current, profiles: {id: {name, key, data, warnings, plan: [{start, end, cost, status, dest}], updated, seen, source: {id, modified}}},
+//  joint: {samen-A-B-2027.json: {names, year, plan: [{start, end, status: {A: .., B: ..}, dest}], updated, seen}}}
+// updated = tijdstip van de laatste planwijziging, seen = versie in Drive bij de vorige synchronisatie
 let store = load();
-let kind = "bridges", selected = null, year = null, cache = {}, syncing = false, partnerId = null;
-// per toestel: gekozen bestemming met haar feestdagen per jaar, en de ingelezen agenda per jaar (niet naar Drive)
-const DEST = "verlofmania-bestemming", AGENDA = "verlofmania-agenda";
+let kind = "bridges", selected = null, year = null, syncing = false, partnerId = null;
+// per toestel: feestdagen per land en jaar, bestemming per strategie, de landenlijst en de ingelezen agenda per jaar (niet naar Drive)
+const HOLIDAYS = "verlofmania-feestdagen", DESTS = "verlofmania-bestemmingen", COUNTRIES = "verlofmania-landen", AGENDA = "verlofmania-agenda";
 const local = (k, fallback) => {
   try {
     return JSON.parse(localStorage.getItem(k)) || fallback;
@@ -29,14 +31,9 @@ const keep = (k, v) => {
     localStorage.setItem(k, JSON.stringify(v));
   } catch {} // privévenster: dan alleen tot de app sluit
 };
-let dest = local(DEST, { cc: "", years: {} }), agenda = local(AGENDA, {}), destLoading = false;
-const countryName = (cc) => {
-  try {
-    return new Intl.DisplayNames(["nl"], { type: "region" }).of(cc);
-  } catch {
-    return cc;
-  }
-};
+let holidays = local(HOLIDAYS, {}), dests = local(DESTS, {}), countries = local(COUNTRIES, []), agenda = local(AGENDA, {});
+let samen = local("verlofmania-samen", false), picked = { from: "", to: "" }; // picked: de dagen van Zelf plannen
+const loading = new Set();
 let sort = (() => {
   try {
     return localStorage.getItem("verlofmania-sorteren") || "";
@@ -47,9 +44,10 @@ let sort = (() => {
 
 function load() {
   try {
-    return JSON.parse(localStorage.getItem(STORE)) || { current: null, profiles: {} };
+    const s = JSON.parse(localStorage.getItem(STORE));
+    return s ? { joint: {}, ...s } : { current: null, profiles: {}, joint: {} };
   } catch {
-    return { current: null, profiles: {} };
+    return { current: null, profiles: {}, joint: {} };
   }
 }
 
@@ -134,7 +132,8 @@ async function sync(interactive) {
       if (!interactive) return;
       await drive.signIn();
     }
-    const files = await drive.list(), problems = [];
+    let files = await drive.list();
+    const problems = [];
     for (const f of files.filter(drive.isExcel)) {
       const known = Object.values(store.profiles).find((p) => p.source?.id === f.id);
       if (known?.source.modified === f.modifiedTime) continue;
@@ -150,7 +149,11 @@ async function sync(interactive) {
       }
       store.profiles[upsert(result, f.name.replace(/\.xlsx$/i, ""))].source = { id: f.id, modified: f.modifiedTime };
     }
-    for (const p of Object.values(store.profiles)) await syncPlan(p, files);
+    for (const t of targets()) await syncFile(files, ...t);
+    if (migrate()) { // de nieuwe versies van daarnet zijn nu de basis
+      files = await drive.list();
+      for (const t of targets()) await syncFile(files, ...t);
+    }
     save();
     if (problems.length) showErrors(problems);
     else if (interactive) toast("Gesynchroniseerd met Google Drive");
@@ -162,23 +165,130 @@ async function sync(interactive) {
   }
 }
 
-async function syncPlan(p, files) {
-  const name = planFile(p.data), remote = files.find((f) => f.name === name);
-  if (remote && (!p.updated || remote.modifiedTime > p.updated)) {
-    const plan = decodePlan(new TextDecoder().decode(await drive.download(remote)));
-    if (plan) [p.plan, p.updated] = [plan, remote.modifiedTime];
-  } else if (p.updated && (!remote || p.updated > remote.modifiedTime)) {
-    p.updated = (await drive.upload(name, encodePlan(p.data, p.plan), p.updated, remote?.id)).modifiedTime;
-  }
+function targets() {
+  // [bestandsnaam, plan, encode, decode]: het plan van elk profiel en het gezamenlijke plan van elk koppel met hetzelfde jaar
+  for (const [p, q] of allPairs()) jointOf(p, q);
+  return [
+    ...Object.values(store.profiles).map((p) => [planFile(p.data), p, (plan) => encodePlan(p.data, plan), decodePlan]),
+    ...Object.entries(store.joint).map(([name, J]) => [name, J, (plan) => encodeJoint(J.names, J.year, plan), decodeJoint]),
+  ];
 }
 
-function changed(...ps) {
+async function syncFile(files, name, obj, encode, decode) {
+  // Alleen één kant gewijzigd sinds de vorige synchronisatie: die wint. Allebei: samenvoegen, zodat niemands nieuwe periodes verdwijnen.
+  const remote = files.find((f) => f.name === name);
+  // van vóór 'seen': zoals vroeger wint de nieuwste kant
+  if (obj.seen === undefined) obj.seen = remote && (!obj.updated || remote.modifiedTime > obj.updated) ? obj.updated : remote?.modifiedTime ?? null;
+  const mine = !!obj.updated && obj.updated !== obj.seen, theirs = !!remote && remote.modifiedTime !== obj.seen;
+  if (theirs) {
+    const plan = decode(new TextDecoder().decode(await drive.download(remote)));
+    if (!plan) return;
+    obj.seen = remote.modifiedTime;
+    if (!mine) {
+      [obj.plan, obj.updated] = [plan, remote.modifiedTime];
+      return;
+    }
+    obj.plan = mergePlans(obj.plan, plan);
+    obj.updated = new Date().toISOString();
+    toast("Samengevoegd met een wijziging van een ander toestel: kijk het plan even na");
+  }
+  if (mine || (!remote && obj.updated)) obj.updated = obj.seen = (await drive.upload(name, encode(obj.plan), obj.updated, remote?.id)).modifiedTime;
+}
+
+function changed(...objs) {
   // Elke planwijziging: tijdstip zetten (alleen bij de gewijzigde plannen), bewaren en kort daarna naar Drive
-  for (const p of ps) p.updated = new Date().toISOString();
+  for (const x of objs) x.updated = new Date().toISOString();
   save();
   render();
   clearTimeout(changed.timer);
   if (drive.connected()) changed.timer = setTimeout(() => sync(false), 1500);
+}
+
+// ---- samen: koppels van profielen met hetzelfde jaar en hun gezamenlijke plan
+
+const who = (p) => slug(p.data.name || p.name); // sleutel van iemands status in het gezamenlijke plan
+
+function allPairs() {
+  const ps = Object.values(store.profiles);
+  return ps.flatMap((p, i) => ps.slice(i + 1).filter((q) => q.data.year === p.data.year).map((q) => [p, q]));
+}
+
+function jointOf(p, q) {
+  return (store.joint[jointFile(p.data, q.data)] ??= { names: [p.name, q.name], year: p.data.year, plan: [], updated: null });
+}
+
+function migrate() {
+  // Vroeger zette 'Beiden plannen' een periode in twee losse plannen: dezelfde periode bij allebei wordt één gezamenlijke periode
+  const touched = new Set();
+  for (const [p, q] of allPairs()) {
+    const J = jointOf(p, q);
+    for (const w of [...p.plan]) {
+      const u = q.plan.find((x) => x.start === w.start && x.end === w.end);
+      if (!u) continue;
+      if (!J.plan.some((x) => x.start <= w.end && w.start <= x.end)) {
+        J.plan.push({ start: w.start, end: w.end, status: { [who(p)]: w.status, [who(q)]: u.status },
+          ...(w.adjusted || u.adjusted ? { adjusted: true } : {}), ...(w.dest || u.dest ? { dest: w.dest || u.dest } : {}) });
+      }
+      p.plan.splice(p.plan.indexOf(w), 1);
+      q.plan.splice(q.plan.indexOf(u), 1);
+      touched.add(p).add(q).add(J);
+    }
+  }
+  for (const x of touched) x.updated = new Date().toISOString();
+  return touched.size;
+}
+
+const years = new WeakMap(), pairs = new WeakMap(), rowsCache = new WeakMap();
+const yearOf = (data) => years.get(data) ?? years.set(data, buildYear(data)).get(data);
+
+function pairOf(p, q) {
+  // gecachet per combinatie van de twee Excels
+  const a = yearOf(p.data), b = yearOf(q.data), m = pairs.get(a) ?? pairs.set(a, new WeakMap()).get(a);
+  return m.get(b) ?? m.set(b, pair(a, b)).get(b);
+}
+
+function partners(p) {
+  // de andere profielen met hetzelfde jaar: daarmee kan je samen vrij nemen
+  return Object.keys(store.profiles).filter((id) => store.profiles[id] !== p && store.profiles[id].data.year === p.data.year);
+}
+
+function partner(p) {
+  const ids = partners(p);
+  if (!ids.includes(partnerId)) partnerId = ids[0] ?? null;
+  return partnerId && store.profiles[partnerId];
+}
+
+const mate = (p) => (samen && partner(p)) || null; // de partner als de modus Samen aan staat
+const view = (p) => (mate(p) ? pairOf(p, mate(p)) : yearOf(p.data)); // het jaar waarop voorstellen en berekeningen draaien
+
+function joint(p, q) {
+  // de periodes van het gezamenlijke plan van p en q, met costs = [p, q] uit hun eigen Excel
+  const J = store.joint[jointFile(p.data, q.data)], v = pairOf(p, q);
+  return (J?.plan || []).map((item) => ({ ...withCosts(v, item), adjusted: item.adjusted, dest: item.dest, item, owner: J, q }));
+}
+
+function entries(p) {
+  // Alles wat p aanvraagt: de eigen periodes en zijn deel van de gezamenlijke (als hij daarvoor iets moet aanvragen)
+  const own = p.plan.map((item) => ({ ...item, item, owner: p }));
+  const shared = partners(p).flatMap((id) => joint(p, store.profiles[id]))
+    .map((e) => ({ ...e, cost: e.costs[0], status: e.item.status[who(p)] || STATUSES[0] }));
+  return [...own, ...shared.filter((e) => e.cost)];
+}
+
+const byStart = (a, b) => (a.start < b.start ? -1 : 1);
+const overlaps = (a, b) => a.start <= b.end && b.start <= a.end;
+// de planperiode met dezelfde dagen als w, in het plan dat nu getoond wordt (Samen: het gezamenlijke)
+const entryFor = (p, w) => w && (mate(p) ? joint(p, mate(p)) : entries(p)).find((e) => e.start === w.start && e.end === w.end);
+
+function suggestions(p) {
+  const v = view(p);
+  if (kind === "mine") return (mate(p) ? joint(p, mate(p)) : entries(p)).sort(byStart);
+  if (kind === "custom") {
+    const w = picked.from && picked.to && custom(v, ...[picked.from, picked.to].sort());
+    return w ? [w] : [];
+  }
+  const c = rowsCache.get(v) ?? rowsCache.set(v, {}).get(v);
+  return (c[kind] ??= strategy(v, kind));
 }
 
 // ---- tekenen
@@ -195,17 +305,29 @@ function render() {
   $("empty").hidden = !!p;
   $("main").hidden = $("status").hidden = !p;
   if (!p) return;
-  if (cache.id !== store.current || cache.data !== p.data) {
-    year = buildYear(p.data);
-    cache = { id: store.current, data: p.data };
-  }
+  year = yearOf(p.data);
+  const q = mate(p);
   renderSummary(p);
-  $("chips").innerHTML = STRATEGIES.map(([k, t]) => `<button data-kind="${k}" aria-pressed="${k === kind}">${t}</button>`).join("");
-  const q = kind === "together" && partner(p);
-  $("hint").textContent = STRATEGIES.find(([k]) => k === kind)[2] + (q ? ` Samen met ${q.name}.` : "");
+  $("chips").innerHTML = STRATEGIES.map(([k, t]) => `<button data-kind="${k}" aria-pressed="${k === kind}">${k === "mine" && q ? "Ons plan" : t}</button>`).join("");
+  $("hint").textContent = STRATEGIES.find(([k]) => k === kind)[2] + (q ? ` Samen met ${q.name}: dagen waarop jullie allebei vrij zijn, en wat elk moet aanvragen.` : "");
+  $("clear").textContent = q ? "Ons plan wissen" : "Mijn plan wissen";
+  renderBar(p);
   renderList(p);
   $("calendar").innerHTML = MONTHS.map((_, m) => month(m, p)).join("");
   $("warnings").innerHTML = (p.warnings || []).map((w) => `<p>${escape(w)}</p>`).join("");
+}
+
+function renderBar(p) {
+  const others = partners(p), q = partner(p);
+  $("samen").hidden = !q;
+  $("samen").setAttribute("aria-pressed", String(!!mate(p)));
+  $("samen").textContent = q ? `👫 Samen met ${q.name}` : "";
+  $("partner").hidden = !mate(p) || others.length < 2;
+  $("partner").innerHTML = others.map((id) => `<option value="${id}" ${id === partnerId ? "selected" : ""}>${escape(store.profiles[id].name)}</option>`).join("");
+  $("dest-bar").hidden = kind === "mine"; // in het plan heeft elke periode haar eigen bestemming
+  $("dest").innerHTML = destOptions(dests[kind] || "");
+  $("custom").hidden = kind !== "custom";
+  for (const id of ["from", "to"]) Object.assign($(id), { min: `${year.year}-01-01`, max: `${year.year}-12-31`, value: picked[id] });
 }
 
 function renderSync() {
@@ -217,65 +339,65 @@ function renderSync() {
 }
 
 function renderSummary(p) {
-  const used = p.plan.reduce((s, w) => s + w.cost, 0), left = year.available - used;
-  const imposed = year.budget - year.available;
+  const tally = (x) => {
+    const e = entries(x), used = e.reduce((s, w) => s + w.cost, 0);
+    return { used, left: yearOf(x.data).available - used, free: e.reduce((s, w) => s + length(w), 0) };
+  };
+  const mine = tally(p), q = mate(p), imposed = year.budget - year.available;
   $("summary").innerHTML = `<div><b>${year.budget}</b><span>vakantiedagen ${year.year}</span></div>
-    <div><b>${imposed}</b><span>opgelegd</span></div><div><b>${left}</b><span>nog vrij te kiezen</span></div>`;
-  $("status").textContent = `Mijn plan: ${used} verlofdagen voor ${p.plan.reduce((s, w) => s + length(w), 0)} dagen vrij · nog ${left} over`;
-  $("status").classList.toggle("over", left < 0);
-}
-
-function partners(p) {
-  // de andere profielen met hetzelfde jaar: daarmee kan je samen vrij nemen
-  return Object.keys(store.profiles).filter((id) => id !== store.current && store.profiles[id].data.year === p.data.year);
-}
-
-function partner(p) {
-  const ids = partners(p);
-  if (!ids.includes(partnerId)) partnerId = ids[0] ?? null;
-  return partnerId && store.profiles[partnerId];
-}
-
-function suggestions(p) {
-  if (kind === "mine") return [...p.plan].sort((a, b) => (a.start < b.start ? -1 : 1));
-  if (kind === "together") {
-    const q = partner(p);
-    if (!q) return [];
-    if (cache.together?.q !== q || cache.together.qdata !== q.data) {
-      cache.together = { q, qdata: q.data, qyear: buildYear(q.data), rows: null };
-      cache.together.rows = together(year, cache.together.qyear);
-    }
-    return cache.together.rows;
+    <div><b>${imposed}</b><span>opgelegd</span></div><div><b>${mine.left}</b><span>nog vrij te kiezen</span></div>`;
+  if (q) {
+    const theirs = tally(q);
+    $("status").textContent = `Ons plan · ${p.name}: ${mine.used} verlofdagen, nog ${mine.left} · ${q.name}: ${theirs.used}, nog ${theirs.left}`;
+    $("status").classList.toggle("over", mine.left < 0 || theirs.left < 0);
+  } else {
+    $("status").textContent = `Mijn plan: ${mine.used} verlofdagen voor ${mine.free} dagen vrij · nog ${mine.left} over`;
+    $("status").classList.toggle("over", mine.left < 0);
   }
-  cache[kind] ??= strategy(year, kind);
-  return cache[kind];
 }
 
 // ---- bestemming (Nager.Date) en agenda: extra regels op de kaarten
 
-function destHolidays(y) {
-  // De feestdagen van het bestemmingsland in dat jaar; de eerste keer opgehaald en daarna bewaard (ook offline)
-  if (!dest.cc) return [];
-  if (!dest.years[y] && !destLoading) {
-    destLoading = true;
-    fetch(`https://date.nager.at/api/v3/PublicHolidays/${y}/${dest.cc}`)
+const names = new Map();
+const countryName = (cc) => {
+  if (!names.has(cc)) {
+    try {
+      names.set(cc, new Intl.DisplayNames(["nl"], { type: "region" }).of(cc));
+    } catch {
+      names.set(cc, cc);
+    }
+  }
+  return names.get(cc);
+};
+
+const destOptions = (cc) => `<option value="">Geen bestemming</option>` + [...new Set([...countries, ...(cc ? [cc] : [])])]
+  .map((c) => [c, countryName(c)]).sort((a, b) => a[1].localeCompare(b[1], "nl"))
+  .map(([c, n]) => `<option value="${c}" ${c === cc ? "selected" : ""}>${escape(n)}</option>`).join("");
+
+function destHolidays(cc, y) {
+  // De feestdagen van een land in dat jaar; de eerste keer opgehaald en daarna bewaard (ook offline)
+  if (!cc) return [];
+  const id = `${cc}-${y}`;
+  if (!holidays[cc]?.[y] && !loading.has(id)) {
+    loading.add(id);
+    fetch(`https://date.nager.at/api/v3/PublicHolidays/${y}/${cc}`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((list) => {
-        dest.years[y] = list.map((h) => ({ date: h.date, name: h.localName === h.name ? h.name : `${h.localName} (${h.name})`, regional: !h.global }));
-        keep(DEST, dest);
+        (holidays[cc] ??= {})[y] = list.map((h) => ({ date: h.date, name: h.localName === h.name ? h.name : `${h.localName} (${h.name})`, regional: !h.global }));
+        keep(HOLIDAYS, holidays);
         render();
       })
-      .catch(() => toast(`Feestdagen van ${countryName(dest.cc)} ophalen lukt niet (offline?)`))
-      .finally(() => (destLoading = false));
+      .catch(() => toast(`Feestdagen van ${countryName(cc)} ophalen lukt niet (offline?)`))
+      .finally(() => loading.delete(id));
   }
-  return dest.years[y] || [];
+  return holidays[cc]?.[y] || [];
 }
 
-function extraLines(w) {
+function extraLines(w, cc) {
   const lines = [];
-  const hol = destHolidays(year.year).filter((h) => h.date >= w.start && h.date <= w.end);
+  const hol = destHolidays(cc, year.year).filter((h) => h.date >= w.start && h.date <= w.end);
   if (hol.length) {
-    lines.push(`<div class="extra">🌍 <b>${escape(countryName(dest.cc))}:</b> ${hol.map((h) => `${day(h.date)} ${escape(h.name)}${h.regional ? " (regio)" : ""}`).join(", ")}</div>`);
+    lines.push(`<div class="extra">🌍 <b>${escape(countryName(cc))}:</b> ${hol.map((h) => `${day(h.date)} ${escape(h.name)}${h.regional ? " (regio)" : ""}`).join(", ")}</div>`);
   }
   const ev = (agenda[year.year]?.events || []).filter((e) => e.from <= w.end && e.to >= w.start)
     .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
@@ -300,98 +422,75 @@ async function readAgenda() {
 }
 
 function exportIcs() {
-  const p = profile();
-  if (!p.plan.length) return toast("Je plan is nog leeg");
+  const p = profile(), plan = entries(p);
+  if (!plan.length) return toast("Je plan is nog leeg");
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([planIcs(year, p.name, p.plan)], { type: "text/calendar" }));
+  a.href = URL.createObjectURL(new Blob([planIcs(year, p.name, plan)], { type: "text/calendar" }));
   a.download = `verlof-${p.key ?? profileKey(p.data)}.ics`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   toast("Agendabestand gedownload: open het om je plan in je agenda te zetten");
 }
 
-const inPlan = (q, w) => q.plan.some((x) => x.start === w.start && x.end === w.end);
-
-function renderTogether(p) {
-  const q = partner(p), others = partners(p);
-  $("partner").hidden = others.length < 2;
-  $("partner").innerHTML = others.map((id) => `<option value="${id}" ${id === partnerId ? "selected" : ""}>${escape(store.profiles[id].name)}</option>`).join("");
-  if (!q) {
-    $("list").innerHTML = `<p class="hint">Laad eerst een tweede profiel met hetzelfde jaar (bv. van je partner), via ⟳ of een Excel.</p>`;
-    return;
-  }
-  const rows = sortRows(suggestions(p), sort), qyear = cache.together.qyear; // suggestions() vult cache.together
-  $("list").innerHTML = rows.map((w) => {
-    const k = key(w), r = togetherRatio(w), both = (!w.costs[0] || inPlan(p, w)) && (!w.costs[1] || inPlan(q, w));
-    const names = [...new Set([label(year, w), label(qyear, w)].join(", ").split(", ").filter(Boolean))].join(", ");
-    const asks = (who, y, n) => `<div class="request"><b>${escape(who)}:</b> ${n ? requestText(requestDays(y, w)) : "niets, al vrij"}</div>`;
-    return `<article class="card ${both ? "in-plan" : ""} ${k === selected ? "selected" : ""}" data-key="${k}">
-      <div class="when">${day(w.start)} → ${day(w.end)}</div>
-      <button class="toggle" data-both="${k}">${both ? "✓ Beiden in plan" : "+ Beiden plannen"}</button>
-      <div><b>${length(w)} dagen samen vrij</b> voor ${w.costs[0]} + ${w.costs[1]} verlofdagen
-        · <span class="ratio ${r >= 2 ? "good" : ""}">×${r.toFixed(1).replace(".", ",")}</span></div>
-      ${asks(p.name, year, w.costs[0])}${asks(q.name, qyear, w.costs[1])}
-      <div class="names">${escape(names)}</div>${extraLines(w)}
-      ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, w)).join("")}</div>` : ""}
-    </article>`;
-  }).join("") || `<p class="hint">Geen periodes gevonden.</p>`;
-}
-
-function toggleBoth(k) {
-  // In of uit het plan van allebei; elk krijgt zijn eigen aan te vragen dagen in deze periode
-  const p = profile(), q = partner(p), w = suggestions(p).find((x) => key(x) === k), qyear = cache.together.qyear;
-  const people = [[p, year, w.costs[0]], [q, qyear, w.costs[1]]].filter(([, , n]) => n);
-  if (people.every(([x]) => inPlan(x, w))) {
-    for (const [x] of people) x.plan = x.plan.filter((e) => !(e.start === w.start && e.end === w.end));
-  } else {
-    for (const [x] of people) {
-      const clash = x.plan.find((e) => !(e.start === w.start && e.end === w.end) && e.start <= w.end && w.start <= e.end);
-      if (clash) return toast(`${x.name} heeft al ${day(clash.start)} → ${day(clash.end)} in het plan`);
-    }
-    for (const [x, , n] of people) if (!inPlan(x, w)) x.plan.push({ start: w.start, end: w.end, cost: n, status: STATUSES[0] });
-  }
-  changed(...people.map(([x]) => x));
-}
+// ---- de lijst
 
 function renderList(p) {
-  $("partner").hidden = true;
-  if (kind === "together") return renderTogether(p);
-  const rows = sortRows(suggestions(p), sort), planned = new Map(p.plan.map((w) => [key(w), w]));
-  let html = rows.map((w) => {
-    const k = key(w), r = ratio(w), mine = planned.get(k);
-    return `<article class="card ${mine ? "in-plan" : ""} ${k === selected ? "selected" : ""}" data-key="${k}">
-      <div class="when">${day(w.start)} → ${day(w.end)}</div>
-      <button class="toggle" data-toggle="${k}">${mine ? "✓ In plan" : "+ Plan"}</button>
-      <div><b>${length(w)} dagen vrij</b> voor ${w.cost} verlofdag${w.cost > 1 ? "en" : ""}
-        · <span class="ratio ${r >= 2 ? "good" : ""}">×${r.toFixed(1).replace(".", ",")}</span></div>
-      <div class="request"><b>Aanvragen:</b> ${requestText(requestDays(year, w))}</div>
-      ${blockedDays(year, w).length ? `<div class="warn">⚠ Bevat een geblokkeerde dag: ${requestText(blockedDays(year, w))}</div>` : ""}
-      <div class="names">${escape(label(year, w))}</div>${extraLines(w)}
-      ${mine ? `<div class="tags"><button class="state ${mine.status}" data-status="${k}" title="Tik om de status te wijzigen">${mine.status}</button>
-        ${mine.adjusted ? `<span class="tag">aangepast</span>` : ""}</div>` : ""}
-      ${mine && kind === "mine" ? `<div class="edit">
-        <button data-adjust="${k}|start|1">+ dag ervoor</button><button data-adjust="${k}|start|-1">− eerste dag</button>
-        <button data-adjust="${k}|end|-1">− laatste dag</button><button data-adjust="${k}|end|1">+ dag erna</button></div>` : ""}
-      ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, w)).join("")}</div>` : ""}
-    </article>`;
-  }).join("");
-  if (kind.startsWith("plan")) {
-    html += `<div class="total"><span>Totaal: ${rows.reduce((s, w) => s + length(w), 0)} dagen vrij voor ${rows.reduce((s, w) => s + w.cost, 0)} verlofdagen</span>
-      <button data-act="adopt">Neem dit plan over</button></div>`;
+  const v = view(p), rows = sortRows(suggestions(p), sort);
+  let html = rows.map((w) => card(p, v, w)).join("");
+  if (kind.startsWith("plan") && rows.length) html += total(p, v, rows);
+  if (!rows.length) {
+    html = `<p class="hint">${kind === "mine" ? "Nog niets gekozen. Tik bij een voorstel op '+ Plan'."
+      : kind !== "custom" ? "Geen voorstellen." : !(picked.from && picked.to) ? "Kies hierboven de eerste en de laatste dag."
+      : v.people ? "Op die dagen zijn jullie allebei al vrij: geen verlof nodig." : "Op die dagen ben je al vrij: geen verlof nodig."}</p>`;
   }
-  if (!rows.length) html = `<p class="hint">${kind === "mine" ? "Nog niets gekozen. Tik bij een voorstel op '+ Plan'." : "Geen voorstellen."}</p>`;
   $("list").innerHTML = html;
+}
+
+function card(p, v, w) {
+  const k = key(w), e = entryFor(p, w), q = v.people && mate(p);
+  const people = q ? [[p, v.people[0], w.costs[0]], [q, v.people[1], w.costs[1]]] : [[p, year, w.cost]];
+  const r = q ? togetherRatio(w) : ratio(w), blocked = blockedDays(v, w), cc = e ? e.dest || "" : dests[kind] || "";
+  const labels = [...new Set(people.flatMap(([, y]) => label(y, w).split(", ")).filter(Boolean))].join(", ");
+  const asks = people.map(([x, y, n]) => `<div class="request"><b>${q ? escape(x.name) : "Aanvragen"}:</b> ${n ? requestText(requestDays(y, w)) : "niets, al vrij"}</div>`).join("");
+  const states = !e ? "" : (e.owner.names ? (q ? [p, q] : [p]) : [null]).map((x) => {
+    const s = x ? e.item.status[who(x)] || STATUSES[0] : e.item.status;
+    return `<button class="state ${s}" data-status="${k}|${x ? who(x) : ""}" title="Tik om de status te wijzigen">${q ? `${escape(x.name)}: ` : ""}${s}</button>`;
+  }).join("");
+  return `<article class="card ${e ? "in-plan" : ""} ${k === selected ? "selected" : ""}" data-key="${k}">
+    <div class="when">${day(w.start)} → ${day(w.end)}</div>
+    <button class="toggle" data-toggle="${k}">${e ? (q ? "✓ Samen in plan" : "✓ In plan") : q ? "+ Samen plannen" : "+ Plan"}</button>
+    <div><b>${length(w)} dagen ${q ? "samen " : ""}vrij</b> voor ${q ? `${w.costs[0]} + ${w.costs[1]} verlofdagen` : `${w.cost} verlofdag${w.cost > 1 ? "en" : ""}`}
+      · <span class="ratio ${r >= 2 ? "good" : ""}">×${r.toFixed(1).replace(".", ",")}</span></div>
+    ${asks}
+    ${blocked.length ? `<div class="warn">⚠ Bevat een geblokkeerde dag: ${requestText(blocked)}</div>` : ""}
+    <div class="names">${escape(labels)}</div>${extraLines(w, cc)}
+    ${e ? `<div class="tags">${states}${e.adjusted ? `<span class="tag">aangepast</span>` : ""}${e.q && !q ? `<span class="tag">samen met ${escape(e.q.name)}</span>` : ""}</div>` : ""}
+    ${e && kind === "mine" ? `<label class="dest">🌍 Bestemming <select data-dest="${k}">${destOptions(cc)}</select></label>
+      <div class="edit">
+      <button data-adjust="${k}|start|1">+ dag ervoor</button><button data-adjust="${k}|start|-1">− eerste dag</button>
+      <button data-adjust="${k}|end|-1">− laatste dag</button><button data-adjust="${k}|end|1">+ dag erna</button></div>` : ""}
+    ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, w)).join("")}</div>` : ""}
+  </article>`;
+}
+
+function total(p, v, rows) {
+  const sum = (f) => rows.reduce((s, w) => s + f(w), 0);
+  const q = v.people && mate(p);
+  const costs = q ? [[p, sum((w) => w.costs[0])], [q, sum((w) => w.costs[1])]] : [[p, sum((w) => w.cost)]];
+  const text = costs.map(([x, n]) => `<span class="${n > yearOf(x.data).available ? "over" : ""}">${q ? `${escape(x.name)} ` : ""}${n}</span>`).join(" + ");
+  return `<div class="total"><span>Totaal: ${sum(length)} dagen ${q ? "samen " : ""}vrij voor ${text} verlofdagen</span>
+    <button data-act="adopt">Neem dit plan over</button></div>`;
 }
 
 const months = (w) => [...new Set([+w.start.slice(5, 7) - 1, +w.end.slice(5, 7) - 1])];
 
 function month(m, p, current = rows().find((w) => key(w) === selected)) {
-  const planned = new Set(p.plan.flatMap((w) => span(w)));
+  const plan = entries(p), planned = new Set(plan.flatMap((w) => span(w)));
   const shown = new Set(current ? span(current) : []);
   // stipje in de dagen die je moet aanvragen, van de getoonde periode en van je plan
   const events = new Map();
   for (const e of agenda[year.year]?.events || []) for (let s = e.from; s <= e.to; s = add(s, 1)) events.set(s, [...(events.get(s) || []), e.title]);
-  const ask = new Set([...(current ? requestDays(year, current) : []), ...p.plan.flatMap((w) => requestDays(year, w))]);
+  const ask = new Set([...(current ? requestDays(year, current) : []), ...plan.flatMap((w) => requestDays(year, w))]);
   const first = `${year.year}-${String(m + 1).padStart(2, "0")}-01`;
   let cells = WEEKDAYS.map((d) => `<span class="wd">${d}</span>`).join("") + "<span></span>".repeat(weekday(first));
   for (let s = first; s.slice(5, 7) === first.slice(5, 7); s = add(s, 1)) {
@@ -406,6 +505,7 @@ function month(m, p, current = rows().find((w) => key(w) === selected)) {
 }
 
 const rows = () => (profile() ? suggestions(profile()) : []);
+const row = (k) => rows().find((x) => key(x) === k);
 
 function span(w) {
   const out = [];
@@ -415,36 +515,63 @@ function span(w) {
 
 // ---- acties
 
-function toggle(k) {
-  const p = profile(), w = rows().find((x) => key(x) === k) || p.plan.find((x) => key(x) === k);
-  const i = p.plan.findIndex((x) => key(x) === k);
-  if (i >= 0) p.plan.splice(i, 1);
-  else {
-    const clash = p.plan.find((x) => x.start <= w.end && w.start <= x.end);
-    if (clash) return toast(`Overlapt met ${day(clash.start)} → ${day(clash.end)} in je plan`);
-    p.plan.push({ start: w.start, end: w.end, cost: w.cost, status: STATUSES[0] });
+const REMOVES = "status, aanpassingen en bestemming";
+
+async function toggle(k) {
+  const p = profile(), v = view(p), q = mate(p), w = row(k), e = entryFor(p, w);
+  if (e) {
+    const both = e.owner.names ? `, bij ${e.owner.names.join(" en ")}` : "";
+    const text = `${day(w.start)} → ${day(w.end)} uit het plan halen?\n\nDit verwijdert alle gegevens van deze periode (${REMOVES})${both}, ook op de andere toestellen na het synchroniseren.`;
+    if (!(await confirmDialog(text, "Verwijderen", "Annuleren"))) return;
+    e.owner.plan.splice(e.owner.plan.indexOf(e.item), 1);
+    return changed(e.owner);
   }
-  changed(p);
+  const blocked = blockedDays(v, w);
+  if (blocked.length) return toast(`Dat kan niet: ${day(blocked[0])} is geblokkeerd (${v.blocked.get(blocked[0])})`);
+  for (const x of q ? [p, q] : [p]) {
+    const clash = [...entries(x), ...(q ? joint(p, q) : [])].find((c) => overlaps(c, w));
+    if (clash) return toast(`${q ? `${x.name} heeft` : "Je hebt"} al ${day(clash.start)} → ${day(clash.end)} in het plan`);
+  }
+  const dest = dests[kind] ? { dest: dests[kind] } : {};
+  if (q) {
+    const J = jointOf(p, q);
+    J.plan.push({ start: w.start, end: w.end, status: { [who(p)]: STATUSES[0], [who(q)]: STATUSES[0] }, ...dest });
+    changed(J);
+  } else {
+    p.plan.push({ start: w.start, end: w.end, cost: w.cost, status: STATUSES[0], ...dest });
+    changed(p);
+  }
 }
 
 function adjustPlan(spec) {
-  // Eén werkdag erbij of eraf; periode, rendement en aan te vragen dagen volgen uit de nieuwe periode
-  const [k, edge, delta] = spec.split("|"), p = profile(), i = p.plan.findIndex((x) => key(x) === k);
-  const w = adjust(year, p.plan[i], edge, +delta);
+  // Eén werkdag erbij of eraf; periode, rendement en aan te vragen dagen volgen uit de nieuwe periode (bij een gezamenlijke: voor allebei)
+  const [k, edge, delta] = spec.split("|"), p = profile(), e = entryFor(p, row(k));
+  const v = e.owner.names ? pairOf(p, e.q) : year;
+  const w = adjust(v, e, edge, +delta);
   if (!w) return toast(+delta < 0 ? "Een periode heeft minstens 1 verlofdag" : "Verder kan niet: einde van het jaar");
-  const blocked = blockedDays(year, w);
-  if (blocked.length) return toast(`Dat kan niet: ${day(blocked[0])} is geblokkeerd (${year.blocked.get(blocked[0])})`);
-  const clash = p.plan.find((x, j) => j !== i && x.start <= w.end && w.start <= x.end);
-  if (clash) return toast(`Dan overlapt het met ${day(clash.start)} → ${day(clash.end)} in je plan`);
-  p.plan[i] = { ...w, status: p.plan[i].status, adjusted: true };
-  if (selected === k) selected = key(w);
-  changed(p);
+  const blocked = blockedDays(v, w);
+  if (blocked.length) return toast(`Dat kan niet: ${day(blocked[0])} is geblokkeerd (${v.blocked.get(blocked[0])})`);
+  const others = e.owner.names ? [...entries(p), ...entries(e.q), ...joint(p, e.q)] : entries(p);
+  const clash = others.find((x) => x.item !== e.item && overlaps(x, w));
+  if (clash) return toast(`Dan overlapt het met ${day(clash.start)} → ${day(clash.end)} in het plan`);
+  Object.assign(e.item, { start: w.start, end: w.end, adjusted: true }, e.owner.names ? {} : { cost: w.cost });
+  if (selected === k) selected = key(rows().find((x) => x.item === e.item));
+  changed(e.owner);
 }
 
-function cycleStatus(k) {
-  const w = profile().plan.find((x) => key(x) === k);
-  w.status = STATUSES[(STATUSES.indexOf(w.status) + 1) % STATUSES.length];
-  changed(profile());
+function cycleStatus(spec) {
+  const [k, person] = spec.split("|"), e = entryFor(profile(), row(k));
+  const next = (s) => STATUSES[(STATUSES.indexOf(s || STATUSES[0]) + 1) % STATUSES.length];
+  if (person) e.item.status[person] = next(e.item.status[person]);
+  else e.item.status = next(e.item.status);
+  changed(e.owner);
+}
+
+function setDest(k, cc) {
+  const e = entryFor(profile(), row(k));
+  if (cc) e.item.dest = cc;
+  else delete e.item.dest;
+  changed(e.owner);
 }
 
 const actions = {
@@ -452,15 +579,36 @@ const actions = {
   ics: exportIcs,
   agenda: readAgenda,
   sync: () => sync(true),
-  adopt: () => {
-    profile().plan = rows().map(({ start, end, cost }) => ({ start, end, cost, status: STATUSES[0] }));
-    toast("Jaarplan overgenomen als je plan");
-    changed(profile());
+  samen: () => {
+    samen = !samen;
+    keep("verlofmania-samen", samen);
+    selected = null;
+    render();
+  },
+  adopt: async () => {
+    // Samen: het jaarplan wordt het gezamenlijke plan; periodes die botsen met wat al vastligt, vallen weg
+    const p = profile(), q = mate(p), list = rows(), target = q ? jointOf(p, q) : p;
+    const whose = q ? `het gezamenlijke plan van ${p.name} en ${q.name}` : `het plan van ${p.name}`;
+    const text = `Dit jaarplan vervangt ${whose}.\n\nDit verwijdert alle gegevens van de ${target.plan.length} periode(s) die er nu in staan (${REMOVES}).`;
+    if (target.plan.length && !(await confirmDialog(text, "Vervangen", "Annuleren"))) return;
+    target.plan = [];
+    const others = q ? [...entries(p), ...entries(q)] : entries(p);
+    const fits = list.filter((w) => !others.some((x) => overlaps(x, w)));
+    const dest = dests[kind] ? { dest: dests[kind] } : {};
+    target.plan = fits.map((w) => (q ? { start: w.start, end: w.end, status: { [who(p)]: STATUSES[0], [who(q)]: STATUSES[0] }, ...dest }
+      : { start: w.start, end: w.end, cost: w.cost, status: STATUSES[0], ...dest }));
+    toast(fits.length < list.length ? `Overgenomen, behalve ${list.length - fits.length} periode(s) die botsen met wat al gepland is` : "Jaarplan overgenomen");
+    changed(target);
   },
   clear: async () => {
-    if (await confirmDialog(`Het plan van ${profile().name} wissen? Ook op je andere toestellen, na het synchroniseren.`)) {
-      profile().plan = [];
-      changed(profile());
+    const p = profile(), q = mate(p), target = q ? jointOf(p, q) : p;
+    if (!target.plan.length) return toast("Dit plan is al leeg");
+    const whose = q ? `Het gezamenlijke plan van ${p.name} en ${q.name}` : `Het plan van ${p.name}`;
+    const text = `${whose} wissen?\n\nDit verwijdert alle gegevens van dit plan: ${target.plan.length} periode(s) met hun ${REMOVES}. `
+      + "Ook op de andere toestellen, na het synchroniseren. Dit kan je niet ongedaan maken.";
+    if (await confirmDialog(text, "Alles wissen", "Annuleren")) {
+      target.plan = [];
+      changed(target);
     }
   },
   delete: async () => {
@@ -473,7 +621,8 @@ const actions = {
 };
 
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-act], [data-kind], [data-toggle], [data-both], [data-status], [data-adjust], .card");
+  if (e.target.closest("select, input, label")) return; // een keuzelijst op een kaart selecteert de kaart niet
+  const t = e.target.closest("[data-act], [data-kind], [data-toggle], [data-status], [data-adjust], .card");
   if (!t) return;
   if (t.dataset.act) {
     $("menu").close();
@@ -483,7 +632,6 @@ document.addEventListener("click", (e) => {
     selected = null;
     render();
   } else if (t.dataset.toggle) toggle(t.dataset.toggle);
-  else if (t.dataset.both) toggleBoth(t.dataset.both);
   else if (t.dataset.status) cycleStatus(t.dataset.status);
   else if (t.dataset.adjust) adjustPlan(t.dataset.adjust);
   else {
@@ -498,7 +646,6 @@ $("profile").addEventListener("change", (e) => {
   save();
   render();
 });
-// thema per toestel; een lege keuze volgt weer de telefoon. Het script in <head> zet het al voor het eerste tekenen.
 $("partner").addEventListener("change", (e) => {
   partnerId = e.target.value;
   selected = null;
@@ -513,23 +660,28 @@ $("sort").addEventListener("change", (e) => {
   } catch {} // privévenster: dan geldt de keuze alleen tot de app sluit
   render();
 });
-// bestemming: de landenlijst pas ophalen als het menu opengaat; offline blijft de huidige keuze zichtbaar
-$("dest").innerHTML = `<option value="">Geen</option>${dest.cc ? `<option value="${dest.cc}">${escape(countryName(dest.cc))}</option>` : ""}`;
-$("dest").value = dest.cc;
-$("menu-open").addEventListener("click", async () => {
-  if ($("dest").options.length > 2) return;
-  try {
-    const list = await (await fetch("https://date.nager.at/api/v3/AvailableCountries")).json();
-    $("dest").innerHTML = `<option value="">Geen</option>` + list.map((c) => [c.countryCode, countryName(c.countryCode)])
-      .sort((a, b) => a[1].localeCompare(b[1], "nl")).map(([cc, n]) => `<option value="${cc}">${escape(n)}</option>`).join("");
-    $("dest").value = dest.cc;
-  } catch {} // offline
-});
+// bestemming per strategie (de lijst bovenaan) en per periode in het plan (de lijst op de kaart)
 $("dest").addEventListener("change", (e) => {
-  dest = { cc: e.target.value, years: {} };
-  keep(DEST, dest);
+  dests[kind] = e.target.value;
+  keep(DESTS, dests);
   render();
 });
+document.addEventListener("change", (e) => e.target.dataset.dest && setDest(e.target.dataset.dest, e.target.value));
+for (const id of ["from", "to"]) {
+  $(id).addEventListener("change", (e) => {
+    picked[id] = e.target.value;
+    selected = rows()[0] ? key(rows()[0]) : null; // meteen de kalender van de gekozen periode tonen
+    render();
+  });
+}
+if (!countries.length) {
+  fetch("https://date.nager.at/api/v3/AvailableCountries").then((r) => r.json()).then((list) => {
+    countries = list.map((c) => c.countryCode);
+    keep(COUNTRIES, countries);
+    render();
+  }).catch(() => {}); // offline: de volgende keer
+}
+// thema per toestel; een lege keuze volgt weer de telefoon. Het script in <head> zet het al voor het eerste tekenen.
 $("theme").value = document.documentElement.dataset.theme || "";
 $("theme").addEventListener("change", (e) => {
   const t = e.target.value;
@@ -549,6 +701,7 @@ for (const p of Object.values(store.profiles)) {
   for (const w of p.plan) w.status ??= STATUSES[0];
   if (p.plan.length && !p.updated) p.updated = new Date().toISOString();
 }
+migrate();
 save();
 navigator.storage?.persist?.(); // vraag Android om de profielen niet op te ruimen bij plaatsgebrek
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
