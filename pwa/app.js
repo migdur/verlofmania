@@ -259,6 +259,9 @@ function partner(p) {
   return partnerId && store.profiles[partnerId];
 }
 
+// Vaste stip per persoon, ongeacht welk profiel open staat: in een koppel krijgt de eerste naam in het alfabet de roze stip links
+// (ask2), de andere de donkere rechts (ask). Zonder partner: donker.
+const dot = (x, y) => (y && who(x) < who(y) ? "ask2" : "ask");
 const mate = (p) => (samen && partner(p)) || null; // de partner als de modus Samen aan staat
 const view = (p) => (mate(p) ? pairOf(p, mate(p)) : yearOf(p.data)); // het jaar waarop voorstellen en berekeningen draaien
 
@@ -314,7 +317,9 @@ function render() {
   $("clear").textContent = q ? "Ons plan wissen" : "Mijn plan wissen";
   renderBar(p);
   $("ask-me").textContent = q ? `${p.name} vraagt aan` : "aanvragen";
+  $("ask-me").previousElementSibling.className = `sel ${dot(p, partner(p))}`;
   $("ask-partner").textContent = q ? `${q.name} vraagt aan` : "";
+  if (q) $("ask-partner").previousElementSibling.className = `sel ${dot(q, p)}`;
   $("ask-partner").parentElement.hidden = !q;
   renderList(p);
   $("calendar").innerHTML = MONTHS.map((_, m) => month(m, p)).join("");
@@ -472,8 +477,7 @@ function card(p, v, w) {
       <button data-adjust="${k}|start|1">+ dag ervoor</button><button data-adjust="${k}|start|-1">− eerste dag</button>
       <button data-adjust="${k}|end|-1">− laatste dag</button><button data-adjust="${k}|end|1">+ dag erna</button></div>` : ""}
     ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, w)).join("")}</div>` : ""}
-    ${k === selected && q ? `<div class="legend mini-legend"><span><i class="sel ask"></i>${escape(p.name)} vraagt aan</span>
-      <span><i class="sel ask2"></i>${escape(q.name)} vraagt aan</span></div>` : ""}
+    ${k === selected && q ? `<div class="legend mini-legend">${[[p, q], [q, p]].map(([x, y]) => `<span><i class="sel ${dot(x, y)}"></i>${escape(x.name)} vraagt aan</span>`).join("")}</div>` : ""}
   </article>`;
 }
 
@@ -495,7 +499,7 @@ function month(m, p, current = rows().find((w) => key(w) === selected)) {
   const events = new Map();
   for (const e of agenda[year.year]?.events || []) for (let s = e.from; s <= e.to; s = add(s, 1)) events.set(s, [...(events.get(s) || []), e.title]);
   const ask = new Set([...(current ? requestDays(year, current) : []), ...plan.flatMap((w) => requestDays(year, w))]);
-  // Samen: ook de dagen die de partner moet aanvragen, van de getoonde periode en van het gezamenlijke plan (stip links)
+  // Samen: ook de dagen die de partner moet aanvragen, van de getoonde periode en van het gezamenlijke plan
   const q = mate(p), qy = q && yearOf(q.data);
   const theirs = new Set(q ? [...(current ? requestDays(qy, current) : []), ...joint(p, q).flatMap((w) => requestDays(qy, w))] : []);
   const first = `${year.year}-${String(m + 1).padStart(2, "0")}-01`;
@@ -507,7 +511,7 @@ function month(m, p, current = rows().find((w) => key(w) === selected)) {
     const askers = q ? [ask.has(s) && p.name, theirs.has(s) && q.name].filter(Boolean) : [];
     const tip = [askers.length ? `aanvragen: ${askers.join(", ")}` : ask.has(s) ? "aanvragen" : title, ...(events.get(s) || [])].filter(Boolean).join(" · ");
     const when = s === TODAY ? " today" : s < TODAY ? " past" : "";
-    cells += `<span class="d ${cls}${ask.has(s) ? " ask" : ""}${theirs.has(s) ? " ask2" : ""}${year.blocked.has(s) ? " blocked" : ""}${events.has(s) ? " event" : ""}${when}" title="${escape(s === TODAY ? `vandaag ${tip}`.trim() : tip)}">${+s.slice(8)}</span>`;
+    cells += `<span class="d ${cls}${ask.has(s) ? ` ${dot(p, partner(p))}` : ""}${theirs.has(s) ? ` ${dot(q, p)}` : ""}${year.blocked.has(s) ? " blocked" : ""}${events.has(s) ? " event" : ""}${when}" title="${escape(s === TODAY ? `vandaag ${tip}`.trim() : tip)}">${+s.slice(8)}</span>`;
   }
   return `<div class="month"><h3>${MONTHS[m]}</h3><div class="grid">${cells}</div></div>`;
 }
