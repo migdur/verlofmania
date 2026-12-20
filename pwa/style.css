@@ -106,12 +106,6 @@ dialog::backdrop { background: #0007; }
 .card .tag { padding: 4px 10px; border-radius: 999px; font-size: .85rem; border: 1px dashed var(--muted); color: var(--muted); }
 .card .edit { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px; }
 .card .edit button { padding: 8px 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; font-size: .9rem; }
-.card .state {
-  padding: 4px 10px; border-radius: 999px; border: 0; cursor: pointer;
-  font-size: .85rem; background: var(--off); color: var(--text);
-}
-.card .state.aangevraagd { background: var(--imposed); color: #fff; }
-.card .state.goedgekeurd { background: var(--free); color: #fff; }
 .card .request { grid-column: 1 / -1; font-size: .92rem; }
 /* dag die je moet aanvragen: zelfde kleur als de periode, met een stip rechtsboven */
 .d.ask::after, .legend i.ask::after {
@@ -150,3 +144,8 @@ dialog::backdrop { background: #0007; }
 .card .dest select { flex: 1; min-width: 0; }
 .total .over { color: var(--danger); }
 #confirm-text { white-space: pre-line; }
+/* Samen: de dagen die de partner moet aanvragen, met een roze stip linksboven (die van jezelf staat rechts) */
+.d.ask2::before, .legend i.ask2::before {
+  content: ""; position: absolute; top: 2px; left: 3px; width: 6px; height: 6px; border-radius: 50%; background: #d63384;
+}
+.card .mini-legend { grid-column: 1 / -1; margin: 6px 0 0; }

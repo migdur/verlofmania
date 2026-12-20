@@ -313,6 +313,9 @@ function render() {
   $("hint").textContent = STRATEGIES.find(([k]) => k === kind)[2] + (q ? ` Samen met ${q.name}: dagen waarop jullie allebei vrij zijn, en wat elk moet aanvragen.` : "");
   $("clear").textContent = q ? "Ons plan wissen" : "Mijn plan wissen";
   renderBar(p);
+  $("ask-me").textContent = q ? `${p.name} vraagt aan` : "aanvragen";
+  $("ask-partner").textContent = q ? `${q.name} vraagt aan` : "";
+  $("ask-partner").parentElement.hidden = !q;
   renderList(p);
   $("calendar").innerHTML = MONTHS.map((_, m) => month(m, p)).join("");
   $("warnings").innerHTML = (p.warnings || []).map((w) => `<p>${escape(w)}</p>`).join("");
@@ -453,10 +456,6 @@ function card(p, v, w) {
   const r = q ? togetherRatio(w) : ratio(w), blocked = blockedDays(v, w), cc = e ? e.dest || "" : dests[kind] || "";
   const labels = [...new Set(people.flatMap(([, y]) => label(y, w).split(", ")).filter(Boolean))].join(", ");
   const asks = people.map(([x, y, n]) => `<div class="request"><b>${q ? escape(x.name) : "Aanvragen"}:</b> ${n ? requestText(requestDays(y, w)) : "niets, al vrij"}</div>`).join("");
-  const states = !e ? "" : (e.owner.names ? (q ? [p, q] : [p]) : [null]).map((x) => {
-    const s = x ? e.item.status[who(x)] || STATUSES[0] : e.item.status;
-    return `<button class="state ${s}" data-status="${k}|${x ? who(x) : ""}" title="Tik om de status te wijzigen">${q ? `${escape(x.name)}: ` : ""}${s}</button>`;
-  }).join("");
   return `<article class="card ${e ? "in-plan" : ""} ${k === selected ? "selected" : ""}" data-key="${k}">
     <div class="when">${day(w.start)} → ${day(w.end)}</div>
     <button class="toggle" data-toggle="${k}">${e ? (q ? "✓ Samen in plan" : "✓ In plan") : q ? "+ Samen plannen" : "+ Plan"}</button>
@@ -465,12 +464,14 @@ function card(p, v, w) {
     ${asks}
     ${blocked.length ? `<div class="warn">⚠ Bevat een geblokkeerde dag: ${requestText(blocked)}</div>` : ""}
     <div class="names">${escape(labels)}</div>${extraLines(w, cc)}
-    ${e ? `<div class="tags">${states}${e.adjusted ? `<span class="tag">aangepast</span>` : ""}${e.q && !q ? `<span class="tag">samen met ${escape(e.q.name)}</span>` : ""}</div>` : ""}
+    ${e && (e.adjusted || (e.q && !q)) ? `<div class="tags">${e.adjusted ? `<span class="tag">aangepast</span>` : ""}${e.q && !q ? `<span class="tag">samen met ${escape(e.q.name)}</span>` : ""}</div>` : ""}
     ${e && kind === "mine" ? `<label class="dest">🌍 Bestemming <select data-dest="${k}">${destOptions(cc)}</select></label>
       <div class="edit">
       <button data-adjust="${k}|start|1">+ dag ervoor</button><button data-adjust="${k}|start|-1">− eerste dag</button>
       <button data-adjust="${k}|end|-1">− laatste dag</button><button data-adjust="${k}|end|1">+ dag erna</button></div>` : ""}
     ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, w)).join("")}</div>` : ""}
+    ${k === selected && q ? `<div class="legend mini-legend"><span><i class="sel ask"></i>${escape(p.name)} vraagt aan</span>
+      <span><i class="sel ask2"></i>${escape(q.name)} vraagt aan</span></div>` : ""}
   </article>`;
 }
 
@@ -492,15 +493,19 @@ function month(m, p, current = rows().find((w) => key(w) === selected)) {
   const events = new Map();
   for (const e of agenda[year.year]?.events || []) for (let s = e.from; s <= e.to; s = add(s, 1)) events.set(s, [...(events.get(s) || []), e.title]);
   const ask = new Set([...(current ? requestDays(year, current) : []), ...plan.flatMap((w) => requestDays(year, w))]);
+  // Samen: ook de dagen die de partner moet aanvragen, van de getoonde periode en van het gezamenlijke plan (stip links)
+  const q = mate(p), qy = q && yearOf(q.data);
+  const theirs = new Set(q ? [...(current ? requestDays(qy, current) : []), ...joint(p, q).flatMap((w) => requestDays(qy, w))] : []);
   const first = `${year.year}-${String(m + 1).padStart(2, "0")}-01`;
   let cells = WEEKDAYS.map((d) => `<span class="wd">${d}</span>`).join("") + "<span></span>".repeat(weekday(first));
   for (let s = first; s.slice(5, 7) === first.slice(5, 7); s = add(s, 1)) {
     const cls = shown.has(s) ? "sel" : planned.has(s) ? "plan" : year.free.has(s) ? "free" : year.imposed.has(s) ? "imposed"
       : !year.workdays.includes(weekday(s)) ? "off" : "";
     const title = year.free.get(s) || year.imposed.get(s) || (year.blocked.has(s) ? `geblokkeerd: ${year.blocked.get(s)}` : "");
-    const tip = [ask.has(s) ? "aanvragen" : title, ...(events.get(s) || [])].filter(Boolean).join(" · ");
+    const askers = q ? [ask.has(s) && p.name, theirs.has(s) && q.name].filter(Boolean) : [];
+    const tip = [askers.length ? `aanvragen: ${askers.join(", ")}` : ask.has(s) ? "aanvragen" : title, ...(events.get(s) || [])].filter(Boolean).join(" · ");
     const when = s === TODAY ? " today" : s < TODAY ? " past" : "";
-    cells += `<span class="d ${cls}${ask.has(s) ? " ask" : ""}${year.blocked.has(s) ? " blocked" : ""}${events.has(s) ? " event" : ""}${when}" title="${escape(s === TODAY ? `vandaag ${tip}`.trim() : tip)}">${+s.slice(8)}</span>`;
+    cells += `<span class="d ${cls}${ask.has(s) ? " ask" : ""}${theirs.has(s) ? " ask2" : ""}${year.blocked.has(s) ? " blocked" : ""}${events.has(s) ? " event" : ""}${when}" title="${escape(s === TODAY ? `vandaag ${tip}`.trim() : tip)}">${+s.slice(8)}</span>`;
   }
   return `<div class="month"><h3>${MONTHS[m]}</h3><div class="grid">${cells}</div></div>`;
 }
@@ -516,7 +521,7 @@ function span(w) {
 
 // ---- acties
 
-const REMOVES = "status, aanpassingen en bestemming";
+const REMOVES = "aanpassingen en bestemming";
 
 async function toggle(k) {
   const p = profile(), v = view(p), q = mate(p), w = row(k), e = entryFor(p, w);
@@ -557,14 +562,6 @@ function adjustPlan(spec) {
   if (clash) return toast(`Dan overlapt het met ${day(clash.start)} → ${day(clash.end)} in het plan`);
   Object.assign(e.item, { start: w.start, end: w.end, adjusted: true }, e.owner.names ? {} : { cost: w.cost });
   if (selected === k) selected = key(rows().find((x) => x.item === e.item));
-  changed(e.owner);
-}
-
-function cycleStatus(spec) {
-  const [k, person] = spec.split("|"), e = entryFor(profile(), row(k));
-  const next = (s) => STATUSES[(STATUSES.indexOf(s || STATUSES[0]) + 1) % STATUSES.length];
-  if (person) e.item.status[person] = next(e.item.status[person]);
-  else e.item.status = next(e.item.status);
   changed(e.owner);
 }
 
@@ -623,7 +620,7 @@ const actions = {
 
 document.addEventListener("click", (e) => {
   if (e.target.closest("select, input, label")) return; // een keuzelijst op een kaart selecteert de kaart niet
-  const t = e.target.closest("[data-act], [data-kind], [data-toggle], [data-status], [data-adjust], .card");
+  const t = e.target.closest("[data-act], [data-kind], [data-toggle], [data-adjust], .card");
   if (!t) return;
   if (t.dataset.act) {
     $("menu").close();
@@ -633,7 +630,6 @@ document.addEventListener("click", (e) => {
     selected = null;
     render();
   } else if (t.dataset.toggle) toggle(t.dataset.toggle);
-  else if (t.dataset.status) cycleStatus(t.dataset.status);
   else if (t.dataset.adjust) adjustPlan(t.dataset.adjust);
   else {
     selected = selected === t.dataset.key ? null : t.dataset.key;
