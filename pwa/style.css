@@ -45,6 +45,8 @@ h2 { margin-top: 8px; }
 .chips button {
   flex: none; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); cursor: pointer;
 }
+.chips button.own { font-weight: 700; border: 2px solid var(--accent); color: var(--link); }
+.chips .sep { flex: none; align-self: center; padding-left: 10px; border-left: 1px solid var(--line); color: var(--muted); font-size: .8rem; }
 .chips button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .hint { color: var(--muted); margin: 8px 0 12px; }
 .cols { display: grid; gap: 16px; }

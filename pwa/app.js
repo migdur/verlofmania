@@ -401,7 +401,11 @@ function render() {
   year = yearOf(p.data);
   const q = mate(p);
   renderSummary(p);
-  $("chips").innerHTML = STRATEGIES.map(([k, t]) => `<button data-kind="${k}" aria-pressed="${k === kind}">${k === "mine" && q ? "Ons plan" : t}</button>`).join("");
+  // eerst wat je zelf plant, daarna de voorstellen van de app
+  const own = ([k]) => k === "custom" || k === "mine";
+  const chip = ([k, t]) => `<button data-kind="${k}" aria-pressed="${k === kind}"${own([k]) ? ' class="own"' : ""}>${k === "mine" && q ? "Ons plan" : t}</button>`;
+  $("chips").innerHTML = STRATEGIES.filter(own).reverse().map(chip).join("") + '<span class="sep">Voorstellen</span>'
+    + STRATEGIES.filter((s) => !own(s)).map(chip).join("");
   $("hint").textContent = STRATEGIES.find(([k]) => k === kind)[2] + (q ? ` Samen met ${q.name}: dagen waarop jullie allebei vrij zijn, en wat elk moet aanvragen.` : "")
     + (quiet && kind !== "mine" && kind !== "custom" ? ` Zonder periodes in de schoolvakanties${dests[kind] && dests[kind] !== "BE" ? ` van Vlaanderen en ${countryName(dests[kind])}` : ""}.` : "");
   $("clear").textContent = q ? "Ons plan wissen" : "Mijn plan wissen";
