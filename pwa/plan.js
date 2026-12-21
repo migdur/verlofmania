@@ -263,7 +263,7 @@ export function plan(y, periods, budget = y.available) {
   return chosen.sort((a, b) => (a.start < b.start ? -1 : 1));
 }
 
-// ---- het planbestand dat app en desktop delen via de Drive-map: plan-<Naam>-<Jaar>.json
+// ---- het planbestand in de Drive-map: plan-<Naam>-<Jaar>.json
 
 export const STATUSES = ["gepland", "aangevraagd", "goedgekeurd"];
 export const slug = (s) => String(s || "").replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "profiel";

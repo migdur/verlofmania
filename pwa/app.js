@@ -1,5 +1,5 @@
 // Verlofmania PWA: profielen in localStorage, dagen uit een Excel per profiel, voorstellen uit plan.js.
-// Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat telefoons en desktop gelijk lopen.
+// Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat alle toestellen gelijk lopen.
 import {
   MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, blockedDays, buildYear, custom, day, decodeJoint, decodePlan, encodeJoint, encodePlan,
   jointFile, key, label, length, mergePlans, overlapGroups, pair, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, readProfile, writeWorkbook, KINDS, requestDays, requestText, slug,
