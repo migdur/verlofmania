@@ -1,8 +1,8 @@
 // Verlofmania PWA: profielen in localStorage, dagen uit een Excel per profiel, voorstellen uit plan.js.
 // Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat alle toestellen gelijk lopen.
 import {
-  MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, blockedDays, buildYear, custom, day, decodeJoint, decodePlan, encodeJoint, encodePlan,
-  jointFile, key, label, length, mergePlans, overlapGroups, pair, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, readProfile, writeWorkbook, KINDS, requestDays, requestText, slug,
+  MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, blockedDays, buildYear, day, decodeJoint, decodePlan, encodeJoint, encodePlan,
+  jointFile, key, label, length, mergePlans, overlapGroups, pair, picks, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, readProfile, writeWorkbook, KINDS, requestDays, requestText, slug,
   sortRows, strategy, weekday, withCosts,
 } from "./plan.js";
 import * as drive from "./drive.js";
@@ -33,7 +33,7 @@ const keep = (k, v) => {
 };
 let holidays = local(HOLIDAYS, {}), dests = local(DESTS, {}), countries = local(COUNTRIES, []), agenda = local(AGENDA, {});
 let school = local(SCHOOL, {}), quiet = local("verlofmania-zonder-schoolvakanties", false);
-let samen = local("verlofmania-samen", false), picked = { from: "", to: "" }, pickMonth = null; // de dagen en de getoonde maand van Zelf plannen
+let samen = local("verlofmania-samen", false), picked = [], pickMonth = null; // de dagen en de getoonde maand van Zelf plannen
 const loading = new Set();
 let sort = (() => {
   try {
@@ -373,10 +373,7 @@ const entryFor = (p, w) => w && (mate(p) ? joint(p, mate(p)) : entries(p)).find(
 function suggestions(p) {
   const v = view(p);
   if (kind === "mine") return (mate(p) ? joint(p, mate(p)) : entries(p)).sort(byStart);
-  if (kind === "custom") {
-    const w = picked.from && picked.to && custom(v, ...[picked.from, picked.to].sort());
-    return w ? [w] : [];
-  }
+  if (kind === "custom") return picks(v, picked);
   const c = rowsCache.get(v) ?? rowsCache.set(v, {}).get(v);
   if (!quiet) return (c[kind] ??= strategy(v, kind));
   // zonder schoolvakanties: die periodes vallen weg vóór de strategie rekent, zodat ook een jaarplan eromheen plant
@@ -416,7 +413,7 @@ function render() {
   if (q) $("ask-partner").previousElementSibling.className = `sel ${dot(q, p)}`;
   $("ask-partner").parentElement.hidden = !q;
   renderList(p);
-  $("calendar").innerHTML = MONTHS.map((_, m) => month(m, p)).join("");
+  $("calendar").innerHTML = MONTHS.map((_, m) => month(m, p, kind === "custom" ? rows() : undefined)).join("");
   $("warnings").innerHTML = (p.warnings || []).map((w) => `<p>${escape(w)}</p>`).join("");
 }
 
@@ -433,10 +430,10 @@ function renderBar(p) {
   $("dest").innerHTML = destOptions(dests[kind] || "");
   $("custom").hidden = kind !== "custom";
   if (kind === "custom") {
-    pickMonth ??= picked.from ? +picked.from.slice(5, 7) - 1 : TODAY.startsWith(year.year) ? +TODAY.slice(5, 7) - 1 : 0;
+    pickMonth ??= picked.length ? +picked[0].slice(5, 7) - 1 : TODAY.startsWith(year.year) ? +TODAY.slice(5, 7) - 1 : 0;
     $("pick-month").textContent = MONTHS[pickMonth];
-    $("pick-cal").innerHTML = month(pickMonth, p, rows()[0]);
-    $("pick-clear").hidden = !picked.from;
+    $("pick-cal").innerHTML = month(pickMonth, p, rows());
+    $("pick-clear").hidden = !picked.length;
   }
 }
 
@@ -593,7 +590,7 @@ function renderList(p) {
   if (kind.startsWith("plan") && rows.length) html += total(p, v, rows);
   if (!rows.length) {
     html = `<p class="hint">${kind === "mine" ? "Nog niets gekozen. Tik bij een voorstel op '+ Plan'."
-      : kind !== "custom" ? "Geen voorstellen." : !(picked.from && picked.to) ? "Tik hierboven in de kalender je dagen aan."
+      : kind !== "custom" ? "Geen voorstellen." : !picked.length ? "Tik hierboven in de kalender je dagen aan."
       : v.people ? "Op die dagen zijn jullie allebei al vrij: geen verlof nodig." : "Op die dagen ben je al vrij: geen verlof nodig."}</p>`;
   }
   $("list").innerHTML = html;
@@ -620,7 +617,7 @@ function card(p, v, w) {
       <div class="edit">
       <button data-adjust="${k}|start|1">+ dag ervoor</button><button data-adjust="${k}|start|-1">− eerste dag</button>
       <button data-adjust="${k}|end|-1">− laatste dag</button><button data-adjust="${k}|end|1">+ dag erna</button></div>` : ""}
-    ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, w)).join("")}</div>` : ""}
+    ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, [w])).join("")}</div>` : ""}
     ${k === selected && q ? `<div class="legend mini-legend">${[[p, q], [q, p]].map(([x, y]) => `<span><i class="sel ${dot(x, y)}"></i>${escape(x.name)} vraagt aan</span>`).join("")}</div>` : ""}
   </article>`;
 }
@@ -636,16 +633,17 @@ function total(p, v, rows) {
 
 const months = (w) => [...new Set([+w.start.slice(5, 7) - 1, +w.end.slice(5, 7) - 1])];
 
-function month(m, p, current = rows().find((w) => key(w) === selected)) {
+function month(m, p, current = rows().filter((w) => key(w) === selected)) {
+  // current: de getoonde periodes (de geselecteerde kaart, of in Zelf plannen alle gekozen blokken)
   const plan = entries(p), planned = new Set(plan.flatMap((w) => span(w)));
-  const shown = new Set(current ? span(current) : []);
+  const shown = new Set(current.flatMap(span));
   // stipje in de dagen die je moet aanvragen, van de getoonde periode en van je plan
   const events = new Map();
   for (const e of agenda[year.year]?.events || []) for (let s = e.from; s <= e.to; s = add(s, 1)) events.set(s, [...(events.get(s) || []), e.title]);
-  const ask = new Set([...(current ? requestDays(year, current) : []), ...plan.flatMap((w) => requestDays(year, w))]);
+  const ask = new Set([...current.flatMap((w) => requestDays(year, w)), ...plan.flatMap((w) => requestDays(year, w))]);
   // Samen: ook de dagen die de partner moet aanvragen, van de getoonde periode en van het gezamenlijke plan
   const q = mate(p), qy = q && yearOf(q.data);
-  const theirs = new Set(q ? [...(current ? requestDays(qy, current) : []), ...joint(p, q).flatMap((w) => requestDays(qy, w))] : []);
+  const theirs = new Set(q ? [...current.flatMap((w) => requestDays(qy, w)), ...joint(p, q).flatMap((w) => requestDays(qy, w))] : []);
   const first = `${year.year}-${String(m + 1).padStart(2, "0")}-01`;
   let cells = WEEKDAYS.map((d) => `<span class="wd">${d}</span>`).join("") + "<span></span>".repeat(weekday(first));
   for (let s = first; s.slice(5, 7) === first.slice(5, 7); s = add(s, 1)) {
@@ -664,13 +662,10 @@ const rows = () => (profile() ? suggestions(profile()) : []);
 const row = (k) => rows().find((x) => key(x) === k);
 
 function pickDay(s) {
-  // Zelf plannen: een dag buiten de periode verlengt ze tot daar; een aangevraagde dag tikken haalt hem weg (de eerste dag alleen, anders met de dagen erna)
-  const w = rows()[0], ask = w ? requestDays(view(profile()), w) : [];
-  const range = w ? [ask[0], ask.at(-1)] : picked.from ? [picked.from, picked.to] : null; // zonder periode: alleen vrije dagen gekozen
-  if (ask.includes(s)) [picked.from, picked.to] = s !== ask[0] ? [ask[0], ask[ask.indexOf(s) - 1]] : ask.length > 1 ? [ask[1], ask.at(-1)] : ["", ""];
-  else if (w && s >= w.start && s <= w.end) return; // al vrij, binnen de periode
-  else [picked.from, picked.to] = range ? [s < range[0] ? s : range[0], s > range[1] ? s : range[1]] : [s, s];
-  selected = rows()[0] ? key(rows()[0]) : null; // meteen de kaart en kalender van de gekozen periode
+  // Zelf plannen: een werkdag aan- of uittikken; vrije dagen tellen vanzelf mee
+  if (!view(profile()).work.includes(s)) return toast("Die dag ben je al vrij");
+  picked = picked.includes(s) ? picked.filter((d) => d !== s) : [...picked, s];
+  selected = null;
   render();
 }
 
@@ -839,7 +834,7 @@ document.querySelectorAll("[data-month]").forEach((b) => b.addEventListener("cli
   render();
 }));
 $("pick-clear").addEventListener("click", () => {
-  picked = { from: "", to: "" };
+  picked = [];
   selected = null;
   render();
 });
