@@ -33,7 +33,7 @@ const keep = (k, v) => {
 };
 let holidays = local(HOLIDAYS, {}), dests = local(DESTS, {}), countries = local(COUNTRIES, []), agenda = local(AGENDA, {});
 let school = local(SCHOOL, {}), quiet = local("verlofmania-zonder-schoolvakanties", false);
-let samen = local("verlofmania-samen", false), picked = { from: "", to: "" }; // picked: de dagen van Zelf plannen
+let samen = local("verlofmania-samen", false), picked = { from: "", to: "" }, pickMonth = null; // de dagen en de getoonde maand van Zelf plannen
 const loading = new Set();
 let sort = (() => {
   try {
@@ -432,7 +432,12 @@ function renderBar(p) {
   $("quiet").checked = quiet;
   $("dest").innerHTML = destOptions(dests[kind] || "");
   $("custom").hidden = kind !== "custom";
-  for (const id of ["from", "to"]) Object.assign($(id), { min: `${year.year}-01-01`, max: `${year.year}-12-31`, value: picked[id] });
+  if (kind === "custom") {
+    pickMonth ??= picked.from ? +picked.from.slice(5, 7) - 1 : TODAY.startsWith(year.year) ? +TODAY.slice(5, 7) - 1 : 0;
+    $("pick-month").textContent = MONTHS[pickMonth];
+    $("pick-cal").innerHTML = month(pickMonth, p, rows()[0]);
+    $("pick-clear").hidden = !picked.from;
+  }
 }
 
 function renderSync() {
@@ -588,7 +593,7 @@ function renderList(p) {
   if (kind.startsWith("plan") && rows.length) html += total(p, v, rows);
   if (!rows.length) {
     html = `<p class="hint">${kind === "mine" ? "Nog niets gekozen. Tik bij een voorstel op '+ Plan'."
-      : kind !== "custom" ? "Geen voorstellen." : !(picked.from && picked.to) ? "Kies hierboven de eerste en de laatste dag."
+      : kind !== "custom" ? "Geen voorstellen." : !(picked.from && picked.to) ? "Tik hierboven in de kalender je dagen aan."
       : v.people ? "Op die dagen zijn jullie allebei al vrij: geen verlof nodig." : "Op die dagen ben je al vrij: geen verlof nodig."}</p>`;
   }
   $("list").innerHTML = html;
@@ -650,13 +655,24 @@ function month(m, p, current = rows().find((w) => key(w) === selected)) {
     const askers = q ? [ask.has(s) && p.name, theirs.has(s) && q.name].filter(Boolean) : [];
     const tip = [askers.length ? `aanvragen: ${askers.join(", ")}` : ask.has(s) ? "aanvragen" : title, ...(events.get(s) || [])].filter(Boolean).join(" · ");
     const when = s === TODAY ? " today" : s < TODAY ? " past" : "";
-    cells += `<span class="d ${cls}${ask.has(s) ? ` ${dot(p, partner(p))}` : ""}${theirs.has(s) ? ` ${dot(q, p)}` : ""}${year.blocked.has(s) ? " blocked" : ""}${events.has(s) ? " event" : ""}${when}" title="${escape(s === TODAY ? `vandaag ${tip}`.trim() : tip)}">${+s.slice(8)}</span>`;
+    cells += `<span class="d ${cls}${ask.has(s) ? ` ${dot(p, partner(p))}` : ""}${theirs.has(s) ? ` ${dot(q, p)}` : ""}${year.blocked.has(s) ? " blocked" : ""}${events.has(s) ? " event" : ""}${when}" data-day="${s}" title="${escape(s === TODAY ? `vandaag ${tip}`.trim() : tip)}">${+s.slice(8)}</span>`;
   }
   return `<div class="month"><h3>${MONTHS[m]}</h3><div class="grid">${cells}</div></div>`;
 }
 
 const rows = () => (profile() ? suggestions(profile()) : []);
 const row = (k) => rows().find((x) => key(x) === k);
+
+function pickDay(s) {
+  // Zelf plannen: een dag buiten de periode verlengt ze tot daar; een aangevraagde dag tikken haalt hem weg (de eerste dag alleen, anders met de dagen erna)
+  const w = rows()[0], ask = w ? requestDays(view(profile()), w) : [];
+  const range = w ? [ask[0], ask.at(-1)] : picked.from ? [picked.from, picked.to] : null; // zonder periode: alleen vrije dagen gekozen
+  if (ask.includes(s)) [picked.from, picked.to] = s !== ask[0] ? [ask[0], ask[ask.indexOf(s) - 1]] : ask.length > 1 ? [ask[1], ask.at(-1)] : ["", ""];
+  else if (w && s >= w.start && s <= w.end) return; // al vrij, binnen de periode
+  else [picked.from, picked.to] = range ? [s < range[0] ? s : range[0], s > range[1] ? s : range[1]] : [s, s];
+  selected = rows()[0] ? key(rows()[0]) : null; // meteen de kaart en kalender van de gekozen periode
+  render();
+}
 
 function span(w) {
   const out = [];
@@ -766,6 +782,8 @@ const actions = {
 
 document.addEventListener("click", (e) => {
   if (e.target.closest("select, input, label")) return; // een keuzelijst op een kaart selecteert de kaart niet
+  const d = kind === "custom" && e.target.closest(".d[data-day]");
+  if (d) return pickDay(d.dataset.day);
   const t = e.target.closest("[data-act], [data-kind], [data-toggle], [data-adjust], .card");
   if (!t) return;
   if (t.dataset.act) {
@@ -816,13 +834,15 @@ $("dest").addEventListener("change", (e) => {
   render();
 });
 document.addEventListener("change", (e) => e.target.dataset.dest && setDest(e.target.dataset.dest, e.target.value));
-for (const id of ["from", "to"]) {
-  $(id).addEventListener("change", (e) => {
-    picked[id] = e.target.value;
-    selected = rows()[0] ? key(rows()[0]) : null; // meteen de kalender van de gekozen periode tonen
-    render();
-  });
-}
+document.querySelectorAll("[data-month]").forEach((b) => b.addEventListener("click", () => {
+  pickMonth = Math.min(11, Math.max(0, pickMonth + +b.dataset.month));
+  render();
+}));
+$("pick-clear").addEventListener("click", () => {
+  picked = { from: "", to: "" };
+  selected = null;
+  render();
+});
 if (!countries.length) {
   fetch("https://date.nager.at/api/v3/AvailableCountries").then((r) => r.json()).then((list) => {
     countries = list.map((c) => c.countryCode);

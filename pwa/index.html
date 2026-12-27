@@ -45,8 +45,13 @@
       <div class="listbar">
         <p id="hint" class="hint"></p>
         <div id="custom" class="custom" hidden>
-          <label>Van <input id="from" type="date"></label>
-          <label>Tot <input id="to" type="date"></label>
+          <div class="pick-bar">
+            <button type="button" data-month="-1" aria-label="Vorige maand">‹</button>
+            <b id="pick-month"></b>
+            <button type="button" data-month="1" aria-label="Volgende maand">›</button>
+            <button type="button" id="pick-clear" class="clear">Wissen</button>
+          </div>
+          <div id="pick-cal" class="pick"></div>
         </div>
         <label id="dest-bar" class="sort">Bestemming <select id="dest"></select></label>
         <label id="quiet-bar" class="sort"><input id="quiet" type="checkbox"> Zonder schoolvakanties</label>
