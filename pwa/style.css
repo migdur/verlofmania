@@ -136,10 +136,15 @@ dialog::backdrop { background: #0007; }
 .modebar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .samen { padding: 8px 14px; border-radius: 999px; border: 1px dashed var(--accent); background: var(--card); color: var(--link); cursor: pointer; }
 .samen[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-style: solid; }
-.custom { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.custom { display: grid; gap: 6px; width: 100%; max-width: 420px; margin-bottom: 8px; }
 .custom[hidden] { display: none; }
-.custom label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .9rem; }
-.custom input, .card .dest select {
+.pick-bar { display: flex; align-items: center; gap: 8px; }
+#pick-month { min-width: 6.5em; text-align: center; text-transform: capitalize; }
+.pick-bar .clear { margin-left: auto; }
+.pick-bar button { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; cursor: pointer; }
+.pick .grid .d { padding: 8px 0; cursor: pointer; } /* groot genoeg om met een vinger te tikken */
+.pick .month h3 { display: none; } /* de maand staat al tussen de pijltjes */
+.card .dest select {
   padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit;
 }
 .card .dest { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: .9rem; }

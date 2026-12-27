@@ -343,7 +343,7 @@ export const STRATEGIES = [
   ["plan4", "Jaarplan 4", "Een vakantie per seizoen."],
   ["plan6", "Jaarplan 6", "Om de 2 maanden er even tussenuit."],
   ["plan10", "Jaarplan 10", "Alle bruggen pakken plus enkele langere periodes."],
-  ["custom", "Zelf plannen", "Kies zelf je dagen: de vrije dagen ervoor en erna, het rendement en wat je moet aanvragen volgen vanzelf."],
+  ["custom", "Zelf plannen", "Tik in de kalender je eerste en laatste dag aan (nog eens tikken haalt een dag weg): de vrije dagen ervoor en erna, het rendement en wat je moet aanvragen volgen vanzelf."],
   ["mine", "Mijn plan", "Wat je zelf hebt gekozen."],
 ];
 
