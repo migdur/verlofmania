@@ -166,6 +166,11 @@ test("samen als modus: jaarplan, zelf plannen en aanpassen voor twee", async () 
   assert.deepEqual(w, { start: "2027-05-01", end: "2027-05-09", cost: 7, costs: [3, 4] });
   assert.equal(custom(a, "2027-05-08", "2027-05-09"), null); // weekend: geen verlof nodig
   assert.deepEqual(custom(a, "2027-05-04", "2027-05-04"), { start: "2027-05-04", end: "2027-05-04", cost: 1 });
+  // losse dagen: elk blok een periode; 5/5 en 10/5 raken elkaar via de vrije dagen ertussen
+  const { picks } = await import("../plan.js");
+  assert.deepEqual(picks(a, ["2027-05-10", "2027-05-03", "2027-05-04", "2027-05-08"]),
+    [{ start: "2027-05-01", end: "2027-05-04", cost: 2 }, { start: "2027-05-06", end: "2027-05-10", cost: 1 }]);
+  assert.deepEqual(picks(a, ["2027-05-05", "2027-05-10"]), [{ start: "2027-05-05", end: "2027-05-10", cost: 2 }]);
   assert.deepEqual(adjust(j, w, "end", 1), { start: "2027-05-01", end: "2027-05-10", cost: 9, costs: [4, 5] });
 });
 

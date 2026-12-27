@@ -174,6 +174,18 @@ export function custom(y, from, to) {
   return y.people ? withCosts(y, w) : w;
 }
 
+export function picks(y, days) {
+  // Losse zelf gekozen werkdagen: per blok aaneengesloten dagen één periode, met de vrije dagen ervoor en erna
+  const out = [];
+  for (const d of [...days].sort()) {
+    const w = custom(y, d, d), last = out.at(-1);
+    if (!w) continue; // geen werkdag (meer), bv. na het wisselen naar Samen
+    if (last && add(last.end, 1) >= w.start) out[out.length - 1] = custom(y, last.start, w.end); // raakt het vorige blok
+    else out.push(w);
+  }
+  return out;
+}
+
 export function label(y, w) {
   const names = [];
   for (let s = w.start; s <= w.end; s = add(s, 1)) {
@@ -343,7 +355,7 @@ export const STRATEGIES = [
   ["plan4", "Jaarplan 4", "Een vakantie per seizoen."],
   ["plan6", "Jaarplan 6", "Om de 2 maanden er even tussenuit."],
   ["plan10", "Jaarplan 10", "Alle bruggen pakken plus enkele langere periodes."],
-  ["custom", "Zelf plannen", "Tik in de kalender je eerste en laatste dag aan (nog eens tikken haalt een dag weg): de vrije dagen ervoor en erna, het rendement en wat je moet aanvragen volgen vanzelf."],
+  ["custom", "Zelf plannen", "Tik in de kalender de werkdagen aan die je vrij wilt (nog eens tikken haalt ze weg): elk blok wordt een periode, met de vrije dagen ervoor en erna, het rendement en wat je moet aanvragen."],
   ["mine", "Mijn plan", "Wat je zelf hebt gekozen."],
 ];
 
