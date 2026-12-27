@@ -1,5 +1,5 @@
 // Verlofmania PWA: profielen in localStorage, dagen uit een Excel per profiel, voorstellen uit plan.js.
-// Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat telefoons en desktop gelijk lopen.
+// Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat alle toestellen gelijk lopen.
 import {
   MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, blockedDays, buildYear, custom, day, decodeJoint, decodePlan, encodeJoint, encodePlan,
   jointFile, key, label, length, mergePlans, overlapGroups, pair, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, readProfile, writeWorkbook, KINDS, requestDays, requestText, slug,
@@ -401,7 +401,11 @@ function render() {
   year = yearOf(p.data);
   const q = mate(p);
   renderSummary(p);
-  $("chips").innerHTML = STRATEGIES.map(([k, t]) => `<button data-kind="${k}" aria-pressed="${k === kind}">${k === "mine" && q ? "Ons plan" : t}</button>`).join("");
+  // eerst wat je zelf plant, daarna de voorstellen van de app
+  const own = ([k]) => k === "custom" || k === "mine";
+  const chip = ([k, t]) => `<button data-kind="${k}" aria-pressed="${k === kind}"${own([k]) ? ' class="own"' : ""}>${k === "mine" && q ? "Ons plan" : t}</button>`;
+  $("chips").innerHTML = STRATEGIES.filter(own).reverse().map(chip).join("") + '<span class="sep">Voorstellen</span>'
+    + STRATEGIES.filter((s) => !own(s)).map(chip).join("");
   $("hint").textContent = STRATEGIES.find(([k]) => k === kind)[2] + (q ? ` Samen met ${q.name}: dagen waarop jullie allebei vrij zijn, en wat elk moet aanvragen.` : "")
     + (quiet && kind !== "mine" && kind !== "custom" ? ` Zonder periodes in de schoolvakanties${dests[kind] && dests[kind] !== "BE" ? ` van Vlaanderen en ${countryName(dests[kind])}` : ""}.` : "");
   $("clear").textContent = q ? "Ons plan wissen" : "Mijn plan wissen";

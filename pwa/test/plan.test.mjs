@@ -51,7 +51,7 @@ test("deeltijds: de vaste vrije dag kost niets", async () => {
   assert.ok(!y.work.some((d) => new Date(d).getUTCDay() === 3));
 });
 
-test("planbestand: heen en terug, en hetzelfde formaat als de desktop", async () => {
+test("planbestand: heen en terug", async () => {
   const { decodePlan, encodePlan, planFile, slug } = await import("../plan.js");
   const data = { name: "Zoë De Smet", year: 2027 };
   assert.equal(slug(data.name), "Zo-De-Smet");
@@ -61,7 +61,6 @@ test("planbestand: heen en terug, en hetzelfde formaat als de desktop", async ()
   assert.deepEqual(back, [{ start: "2027-05-05", end: "2027-05-09", cost: 1, status: "gepland" }, plan[0]]);
   assert.equal(decodePlan("geen json"), null);
   assert.deepEqual(decodePlan('{"periodes":[{"van":"2027-13","tot":"x","verlofdagen":1}]}'), []);
-  // dezelfde tekst staat in de Python-test (verlofplan.decode_plan)
   assert.deepEqual(decodePlan(SAMPLE), [{ start: "2027-11-27", end: "2027-12-31", cost: 20, status: "goedgekeurd" }]);
 });
 

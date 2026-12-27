@@ -1,4 +1,4 @@
-# Publiceert alleen de app (pwa/) op GitHub Pages; de desktopcode staat in dezelfde repo maar hoort niet op de site.
+# Publiceert alleen de app (pwa/) op GitHub Pages.
 name: Pages
 on:
   push:

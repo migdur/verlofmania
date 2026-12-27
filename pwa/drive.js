@@ -63,7 +63,7 @@ export async function download(f) {
 }
 
 export async function upload(name, text, modifiedTime, id) {
-  // modifiedTime = het moment van de laatste planwijziging: daarop beslissen app en desktop wie de nieuwste versie heeft
+  // modifiedTime = het moment van de laatste planwijziging: daarop beslissen de toestellen wie de nieuwste versie heeft
   const meta = id ? { modifiedTime } : { name, parents: [FOLDER], mimeType: "application/json", modifiedTime };
   const body = new FormData();
   body.append("metadata", new Blob([JSON.stringify(meta)], { type: "application/json" }));
