@@ -672,8 +672,11 @@ const row = (k) => rows().find((x) => key(x) === k);
 function pickDay(s) {
   // Zelf plannen: een werkdag aan- of uittikken; vrije dagen tellen vanzelf mee
   if (!view(profile()).work.includes(s)) return toast("Die dag ben je al vrij");
+  const open = rows().find((w) => key(w) === selected);
   picked = picked.includes(s) ? picked.filter((d) => d !== s) : [...picked, s];
-  selected = null;
+  // een open kaart blijft open: de periode krijgt een nieuwe sleutel, dus zoek het blok met die dag, anders wat er van de oude periode over is
+  const now = open && (rows().find((w) => w.start <= s && w.end >= s) || rows().find((w) => overlaps(w, open)));
+  selected = now ? key(now) : null;
   render();
 }
 
