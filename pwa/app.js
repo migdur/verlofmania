@@ -429,8 +429,11 @@ function renderBar(p) {
   $("quiet-bar").hidden = kind === "mine" || kind === "custom";
   $("quiet").checked = quiet;
   $("dest").innerHTML = destOptions(dests[kind] || "");
+  // in Zelf plannen hoort de bestemming bij wat je plant (onder de kalender), elders bij de filters
+  if (kind === "custom") $("custom").append($("dest-bar"));
+  else $("filters").prepend($("dest-bar"));
   // stip op Filter zodra er iets anders dan de standaard aan staat
-  $("filter-dot").hidden = !((kind !== "mine" && dests[kind]) || (quiet && kind !== "mine" && kind !== "custom") || sort !== SORTS[0][0]);
+  $("filter-dot").hidden = !((kind !== "mine" && kind !== "custom" && dests[kind]) || (quiet && kind !== "mine" && kind !== "custom") || sort !== SORTS[0][0]);
   $("custom").hidden = kind !== "custom";
   if (kind === "custom") {
     pickMonth ??= picked.length ? +picked[0].slice(5, 7) - 1 : TODAY.startsWith(year.year) ? +TODAY.slice(5, 7) - 1 : 0;
@@ -616,7 +619,7 @@ function card(p, v, w) {
   return `<article class="card ${e ? "in-plan" : ""} ${open ? "selected" : ""}" data-key="${k}">
     <div class="when">${day(w.start)} → ${day(w.end)}</div>
     <button class="toggle" data-toggle="${k}">${icon(e ? "check" : "plus")}${e ? "In plan" : "Plan"}</button>
-    <div class="sum">${length(w)} dagen ${q ? "samen " : ""}vrij · ${cost}${marks.length ? `<span class="marks">${marks.map(icon).join("")}</span>` : ""}</div>
+    <div class="sum">${length(w)} dag${length(w) === 1 ? "" : "en"} ${q ? "samen " : ""}vrij · ${cost}${marks.length ? `<span class="marks">${marks.map(icon).join("")}</span>` : ""}</div>
     ${!open ? "" : `<div class="details">${asks}
     ${blocked.length ? `<div class="warn">${icon("triangle-alert")} Bevat een geblokkeerde dag: ${requestText(blocked)}</div>` : ""}
     ${labels ? `<div class="names">${escape(labels)}</div>` : ""}${extra.map(([i, html]) => `<div class="extra">${icon(i)} ${html}</div>`).join("")}
