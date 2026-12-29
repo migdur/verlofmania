@@ -845,15 +845,15 @@ if (!countries.length) {
     render();
   }).catch(() => {}); // offline: de volgende keer
 }
-// thema per toestel; een lege keuze volgt weer de telefoon. Het script in <head> zet het al voor het eerste tekenen.
-$("theme").value = document.documentElement.dataset.theme || "";
+// thema per toestel, standaard Leo; "auto" volgt de telefoon. Het script in <head> zet het al voor het eerste tekenen.
+$("theme").value = document.documentElement.dataset.theme || "auto";
 $("theme").addEventListener("change", (e) => {
   const t = e.target.value;
-  if (t) document.documentElement.dataset.theme = t;
+  if (t !== "auto") document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
+  document.querySelector("meta[name=theme-color]").content = t === "leo" ? "#ffffff" : "#1f5fbf"; // kleur van de Android-statusbalk
   try {
-    if (t) localStorage.setItem("verlofmania-thema", t);
-    else localStorage.removeItem("verlofmania-thema");
+    localStorage.setItem("verlofmania-thema", t);
   } catch {} // privévenster: dan geldt de keuze alleen tot de app sluit
 });
 $("file").addEventListener("change", (e) => e.target.files[0] && importFile(e.target.files[0]));
