@@ -88,10 +88,13 @@ export async function calendarEvents(year) {
     fields: "items(summary,start,end)",
   });
   const r = await call(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`, {}, CALENDAR);
+  return ((await r.json()).items || []).map(eventDays);
+}
+
+export function eventDays(e) {
+  // De dagen van een afspraak. Het einde telt niet mee: een hele-dagafspraak eindigt de dag erna, en wat om middernacht eindigt niet op die dag.
   const before = (d) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
-  return ((await r.json()).items || []).map((e) => ({
-    title: e.summary || "(zonder titel)",
-    from: (e.start.date || e.start.dateTime).slice(0, 10),
-    to: e.end.date ? before(e.end.date) : e.end.dateTime.slice(0, 10), // een hele-dagafspraak eindigt de dag erna
-  }));
+  const from = (e.start.date || e.start.dateTime).slice(0, 10);
+  const end = e.end.date || e.end.dateTime.slice(0, 10), midnight = !e.end.date && e.end.dateTime.slice(11, 19) === "00:00:00";
+  return { title: e.summary || "(zonder titel)", from, to: (e.end.date || midnight) && end > from ? before(end) : end };
 }

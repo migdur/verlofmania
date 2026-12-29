@@ -212,3 +212,13 @@ test("excel bewerken en terugschrijven", async () => {
   assert.deepEqual(back.data.workdays, [0, 1, 3, 4]);
   assert.deepEqual(back.data.days, days); // de eerste rij is weg, de lege rij op het einde telt niet mee
 });
+
+test("afspraken uit de agenda: welke dagen", async () => {
+  const { eventDays } = await import("../drive.js");
+  const days = (start, end) => { const { from, to } = eventDays({ summary: "x", start, end }); return [from, to]; };
+  assert.deepEqual(days({ date: "2027-02-23" }, { date: "2027-02-24" }), ["2027-02-23", "2027-02-23"]); // verjaardag
+  assert.deepEqual(days({ date: "2027-02-23" }, { date: "2027-02-26" }), ["2027-02-23", "2027-02-25"]);
+  assert.deepEqual(days({ dateTime: "2027-02-23T20:00:00+01:00" }, { dateTime: "2027-02-24T00:00:00+01:00" }), ["2027-02-23", "2027-02-23"]);
+  assert.deepEqual(days({ dateTime: "2027-02-23T22:00:00+01:00" }, { dateTime: "2027-02-24T02:00:00+01:00" }), ["2027-02-23", "2027-02-24"]);
+  assert.deepEqual(days({ dateTime: "2027-02-23T00:00:00+01:00" }, { dateTime: "2027-02-23T00:00:00+01:00" }), ["2027-02-23", "2027-02-23"]);
+});
