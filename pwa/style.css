@@ -126,8 +126,9 @@ dialog::backdrop { background: #0007; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .card .tags { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 6px; }
 .card .tag { padding: 4px 10px; border-radius: 999px; font-size: .85rem; border: 1px dashed var(--muted); color: var(--muted); }
-.card .edit { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px; }
-.card .edit button { padding: 8px 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; font-size: .9rem; }
+.card .tip { margin: 6px 0 0; color: var(--muted); font-size: .85rem; }
+.tappable .d[data-day] { cursor: pointer; }
+.tappable .grid .d { padding: 6px 0; } /* groot genoeg om met een vinger te tikken */
 .card .request { grid-column: 1 / -1; font-size: .92rem; }
 /* dag die je moet aanvragen: zelfde kleur als de periode, met een stip rechtsboven */
 .d.ask::after, .legend i.ask::after {
@@ -205,7 +206,7 @@ dialog::backdrop { background: #0007; }
 [data-theme="leo"] .card.in-plan .toggle { background: var(--plan); }
 /* rendement zoals het snelheidsvak: groot getal in een bleekgroen blok */
 [data-theme="leo"] .ratio.good { background: var(--free); padding: 1px 8px; border-radius: 8px; font-size: 1.05rem; }
-[data-theme="leo"] .chips button, [data-theme="leo"] .samen, [data-theme="leo"] .tool, [data-theme="leo"] .pick-bar button, [data-theme="leo"] .card .edit button {
+[data-theme="leo"] .chips button, [data-theme="leo"] .samen, [data-theme="leo"] .tool, [data-theme="leo"] .pick-bar button {
   border: 0; border-radius: 999px; background: var(--card); box-shadow: var(--shadow);
 }
 [data-theme="leo"] .chips { padding: 4px 2px 8px; }

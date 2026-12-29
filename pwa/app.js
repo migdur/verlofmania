@@ -1,8 +1,8 @@
 // Verlofmania PWA: profielen in localStorage, dagen uit een Excel per profiel, voorstellen uit plan.js.
 // Met een Google-koppeling (drive.js) komen Excels en plannen uit de gedeelde Drive-map, zodat alle toestellen gelijk lopen.
 import {
-  MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, adjust, blockedDays, buildYear, day, decodeJoint, decodePlan, encodeJoint, encodePlan,
-  jointFile, key, label, length, mergePlans, overlapGroups, pair, picks, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, readProfile, writeWorkbook, KINDS, requestDays, requestText, slug,
+  MONTHS, STATUSES, STRATEGIES, WEEKDAYS, add, blockedDays, buildYear, day, decodeJoint, decodePlan, encodeJoint, encodePlan,
+  jointFile, key, label, length, mergePlans, overlapGroups, pair, picks, planFile, SORTS, planIcs, profileKey, ratio, readWorkbook, readProfile, writeWorkbook, KINDS, requestDays, requestText, slug, toggleDay,
   sortRows, strategy, weekday, withCosts,
 } from "./plan.js";
 import * as drive from "./drive.js";
@@ -612,7 +612,7 @@ function card(p, v, w) {
     ? `${n} verlofdag${n > 1 ? "en" : ""} · ${shown(length(w) / n)} · ` : ""}${n ? requestText(requestDays(y, w)) : "niets, al vrij"}</div>`).join("");
   const open = k === selected, extra = extraLines(w, cc);
   const marks = [...new Set([...(blocked.length ? ["triangle-alert"] : []), ...extra.map(([i]) => i)])];
-  const cost = q ? people.map(([x, , n]) => `${escape(x.name)} ${n}`).join(" · ") : `${w.cost} verlofdag${w.cost === 1 ? "" : "en"} ${shown(ratio(w))}`;
+  const cost = q ? people.map(([x, , n]) => `${escape(x.name)} ${n}`).join(" · ") : !w.cost ? "geen verlofdag nodig" : `${w.cost} verlofdag${w.cost === 1 ? "" : "en"} ${shown(ratio(w))}`;
   return `<article class="card ${e ? "in-plan" : ""} ${open ? "selected" : ""}" data-key="${k}">
     <div class="when">${day(w.start)} → ${day(w.end)}</div>
     <button class="toggle" data-toggle="${k}">${icon(e ? "check" : "plus")}${e ? "In plan" : "Plan"}</button>
@@ -622,10 +622,8 @@ function card(p, v, w) {
     ${labels ? `<div class="names">${escape(labels)}</div>` : ""}${extra.map(([i, html]) => `<div class="extra">${icon(i)} ${html}</div>`).join("")}
     ${e && (e.adjusted || (e.q && !q)) ? `<div class="tags">${e.adjusted ? `<span class="tag">aangepast</span>` : ""}${e.q && !q ? `<span class="tag">samen met ${escape(e.q.name)}</span>` : ""}</div>` : ""}
     ${e && kind === "mine" ? `<label class="dest">${icon("globe")} Bestemming <select data-dest="${k}">${destOptions(cc)}</select></label>
-      <div class="edit">
-      <button data-adjust="${k}|start|1">+ dag ervoor</button><button data-adjust="${k}|start|-1">− eerste dag</button>
-      <button data-adjust="${k}|end|-1">− laatste dag</button><button data-adjust="${k}|end|1">+ dag erna</button></div>` : ""}
-    <div class="mini calendar">${months(w).map((m) => month(m, p, [w])).join("")}</div>
+      <p class="tip">Tik een dag in de kalender om hem toe te voegen of weg te halen.</p>` : ""}
+    <div class="mini calendar${e && kind === "mine" ? " tappable" : ""}">${months(w).map((m) => month(m, p, [w])).join("")}</div>
     ${q ? `<div class="legend mini-legend">${[[p, q], [q, p]].map(([x, y]) => `<span><i class="sel ${dot(x, y)}"></i>${escape(x.name)} vraagt aan</span>`).join("")}</div>` : ""}</div>`}
   </article>`;
 }
@@ -716,19 +714,21 @@ async function toggle(k) {
   }
 }
 
-function adjustPlan(spec) {
-  // Eén werkdag erbij of eraf; periode, rendement en aan te vragen dagen volgen uit de nieuwe periode (bij een gezamenlijke: voor allebei)
-  const [k, edge, delta] = spec.split("|"), p = profile(), e = entryFor(p, row(k));
-  const v = e.owner.names ? pairOf(p, e.q) : year;
-  const w = adjust(v, e, edge, +delta);
-  if (!w) return toast(+delta < 0 ? "Een periode heeft minstens 1 verlofdag" : "Verder kan niet: einde van het jaar");
-  const blocked = blockedDays(v, w);
-  if (blocked.length) return toast(`Dat kan niet: ${day(blocked[0])} is geblokkeerd (${v.blocked.get(blocked[0])})`);
+function editPlanDay(k, d) {
+  // Mijn plan: een dag in de kalender van een open kaart aan- of uittikken, zoals bij Zelf plannen (bij een gezamenlijke: voor allebei)
+  const p = profile(), e = entryFor(p, row(k)), v = e.owner.names ? pairOf(p, e.q) : year;
+  if (!v.work.includes(d)) return toast("Die dag ben je al vrij");
+  if (v.blocked.has(d) && !requestDays(v, e).includes(d)) return toast(`Dat kan niet: ${day(d)} is geblokkeerd (${v.blocked.get(d)})`);
+  const ws = toggleDay(v, e, d);
+  if (!ws.length) return toast("Een periode heeft minstens 1 verlofdag. Haal ze weg met 'In plan'.");
   const others = e.owner.names ? [...entries(p), ...entries(e.q), ...joint(p, e.q)] : entries(p);
-  const clash = others.find((x) => x.item !== e.item && overlaps(x, w));
+  const clash = others.find((x) => x.item !== e.item && ws.some((w) => overlaps(x, w)));
   if (clash) return toast(`Dan overlapt het met ${day(clash.start)} → ${day(clash.end)} in het plan`);
-  Object.assign(e.item, { start: w.start, end: w.end, adjusted: true }, e.owner.names ? {} : { cost: w.cost });
-  if (selected === k) selected = key(rows().find((x) => x.item === e.item));
+  // een gat in het midden geeft twee periodes, allebei met dezelfde bestemming
+  const items = ws.map((w) => ({ ...e.item, start: w.start, end: w.end, adjusted: true, ...(e.owner.names ? {} : { cost: w.cost }) }));
+  e.owner.plan.splice(e.owner.plan.indexOf(e.item), 1, ...items);
+  const now = rows().find((w) => w.start <= d && w.end >= d) || rows().find((w) => overlaps(w, e));
+  selected = now ? key(now) : null; // de kaart blijft open
   changed(e.owner);
 }
 
@@ -790,7 +790,9 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("select, input, label")) return; // een keuzelijst op een kaart selecteert de kaart niet
   const d = kind === "custom" && e.target.closest(".d[data-day]");
   if (d) return pickDay(d.dataset.day);
-  const t = e.target.closest("[data-act], [data-kind], [data-toggle], [data-adjust], .card");
+  const c = e.target.closest(".tappable .d[data-day]");
+  if (c) return editPlanDay(c.closest(".card").dataset.key, c.dataset.day);
+  const t = e.target.closest("[data-act], [data-kind], [data-toggle], .card");
   if (!t) return;
   if (t.dataset.act) {
     $("menu").close();
@@ -800,7 +802,6 @@ document.addEventListener("click", (e) => {
     selected = null;
     render();
   } else if (t.dataset.toggle) toggle(t.dataset.toggle);
-  else if (t.dataset.adjust) adjustPlan(t.dataset.adjust);
   else {
     selected = selected === t.dataset.key ? null : t.dataset.key;
     render();

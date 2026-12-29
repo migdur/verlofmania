@@ -156,16 +156,6 @@ function windowAt(y, i, k) {
   return { start: i ? add(y.work[i - 1], 1) : y.all[0], end: i + k < y.work.length ? add(y.work[i + k], -1) : y.all.at(-1), cost: k };
 }
 
-export function adjust(y, w, edge, delta) {
-  // Een werkdag erbij (delta 1) of eraf (-1) aan het begin (edge "start") of het einde ("end"); null als dat niet kan
-  const days = y.work.filter((s) => s >= w.start && s <= w.end);
-  if (!days.length) return null;
-  let i = y.work.indexOf(days[0]), k = days.length + delta;
-  if (edge === "start") i -= delta;
-  if (!(k >= 1 && i >= 0 && i + k <= y.work.length)) return null;
-  return y.people ? withCosts(y, windowAt(y, i, k)) : windowAt(y, i, k);
-}
-
 export function custom(y, from, to) {
   // Zelf gekozen dagen, aangevuld met de vrije dagen ervoor en erna zoals elk voorstel; null als je dan al vrij bent
   const days = y.work.filter((s) => s >= from && s <= to);
@@ -184,6 +174,12 @@ export function picks(y, days) {
     else out.push(w);
   }
   return out;
+}
+
+export function toggleDay(y, w, d) {
+  // Een werkdag van een periode aan- of uittikken: de periodes die overblijven ([] als er geen verlofdag meer in zit, twee bij een gat)
+  const days = requestDays(y, w);
+  return picks(y, days.includes(d) ? days.filter((s) => s !== d) : [...days, d]);
 }
 
 export function label(y, w) {
