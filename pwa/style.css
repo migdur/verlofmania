@@ -59,7 +59,7 @@ h2 { margin-top: 8px; }
 .list { display: grid; gap: 8px; }
 .card {
   background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--line); border-radius: 10px;
-  padding: 10px 12px; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; cursor: pointer;
+  padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; cursor: pointer;
 }
 .card.in-plan { border-left-color: var(--plan); }
 .card.selected { outline: 2px solid var(--sel); }
@@ -73,7 +73,8 @@ h2 { margin-top: 8px; }
 .card .mini { grid-column: 1 / -1; margin-top: 8px; }
 .card .sum { color: var(--muted); }
 .card .marks { display: inline-flex; gap: 8px; margin-left: 10px; vertical-align: -.1em; }
-.card .details { grid-column: 1 / -1; display: grid; gap: 3px; margin-top: 8px; }
+/* minmax(0, …): een lange landnaam in de keuzelijst mag de kaart niet breder maken */
+.card .details { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; margin-top: 8px; }
 .tools { display: flex; gap: 8px; margin-left: auto; }
 .tool {
   position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
