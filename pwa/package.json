@@ -5,11 +5,13 @@
   "scripts": {
     "test": "node --test test/",
     "excel": "node scripts/make-excel.mjs",
-    "vendor": "cp node_modules/exceljs/dist/exceljs.min.js vendor/"
+    "vendor": "cp node_modules/exceljs/dist/exceljs.min.js vendor/",
+    "icons": "node scripts/make-icons.mjs"
   },
   "type": "module",
   "devDependencies": {
-    "exceljs": "^4.4.0"
+    "exceljs": "^4.4.0",
+    "lucide-static": "^1.96.0"
   },
   "private": true
 }

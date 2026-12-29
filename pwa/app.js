@@ -6,6 +6,7 @@ import {
   sortRows, strategy, weekday, withCosts,
 } from "./plan.js";
 import * as drive from "./drive.js";
+import { icon } from "./icons.js";
 
 const STORE = "verlofmania";
 // vandaag in de tijdzone van het toestel (sv-SE geeft JJJJ-MM-DD); ?vandaag=2027-05-12 in het adres om te testen
@@ -140,7 +141,7 @@ const dayRow = (d = {}) => `<div class="e-day">
   <input type="date" value="${d.from || ""}" aria-label="Van"><input type="date" value="${d.to && d.to !== d.from ? d.to : ""}" aria-label="Tot">
   <select aria-label="Soort">${KINDS.map((k) => `<option${k === d.kind ? " selected" : ""}>${k}</option>`).join("")}</select>
   <input value="${escape(d.name || "")}" placeholder="Omschrijving" aria-label="Omschrijving">
-  <button type="button" class="e-del" aria-label="Rij verwijderen">×</button></div>`;
+  <button type="button" class="e-del" aria-label="Rij verwijderen">${icon("x")}</button></div>`;
 
 function fillEdit({ budget, workdays, days }) {
   $("e-budget").value = budget;
@@ -421,13 +422,15 @@ function renderBar(p) {
   const others = partners(p), q = partner(p);
   $("samen").hidden = !q;
   $("samen").setAttribute("aria-pressed", String(!!mate(p)));
-  $("samen").textContent = q ? `👫 Samen met ${q.name}` : "";
+  $("samen").innerHTML = q ? `${icon("users")} Samen met ${escape(q.name)}` : "";
   $("partner").hidden = !mate(p) || others.length < 2;
   $("partner").innerHTML = others.map((id) => `<option value="${id}" ${id === partnerId ? "selected" : ""}>${escape(store.profiles[id].name)}</option>`).join("");
   $("dest-bar").hidden = kind === "mine"; // in het plan heeft elke periode haar eigen bestemming
   $("quiet-bar").hidden = kind === "mine" || kind === "custom";
   $("quiet").checked = quiet;
   $("dest").innerHTML = destOptions(dests[kind] || "");
+  // stip op Filter zodra er iets anders dan de standaard aan staat
+  $("filter-dot").hidden = !((kind !== "mine" && dests[kind]) || (quiet && kind !== "mine" && kind !== "custom") || sort !== SORTS[0][0]);
   $("custom").hidden = kind !== "custom";
   if (kind === "custom") {
     pickMonth ??= picked.length ? +picked[0].slice(5, 7) - 1 : TODAY.startsWith(year.year) ? +TODAY.slice(5, 7) - 1 : 0;
@@ -450,11 +453,12 @@ function renderSummary(p) {
     const e = entries(x), used = e.reduce((s, w) => s + w.cost, 0);
     return { used, left: yearOf(x.data).available - used, free: e.reduce((s, w) => s + length(w), 0) };
   };
-  const mine = tally(p), q = mate(p), imposed = year.budget - year.available;
-  $("summary").innerHTML = `<div><b>${year.budget}</b><span>vakantiedagen ${year.year}</span></div>
-    <div><b>${imposed}</b><span>opgelegd</span></div><div><b>${mine.left}</b><span>nog vrij te kiezen</span></div>`;
+  const mine = tally(p), q = mate(p), imposed = year.budget - year.available, theirs = q && tally(q);
+  $("s-left").textContent = mine.left;
+  $("s-label").textContent = `dag${mine.left === 1 ? "" : "en"} vrij te kiezen`;
+  $("s-more").textContent = `${year.budget} vakantiedagen in ${year.year}, waarvan ${imposed} opgelegd · ${mine.used} gepland`
+    + (q ? ` · ${q.name}: nog ${theirs.left} vrij te kiezen` : "");
   if (q) {
-    const theirs = tally(q);
     $("status").textContent = `Ons plan · ${p.name}: ${mine.used} verlofdagen, nog ${mine.left} · ${q.name}: ${theirs.used}, nog ${theirs.left}`;
     $("status").classList.toggle("over", mine.left < 0 || theirs.left < 0);
   } else {
@@ -535,27 +539,27 @@ const range = (h) => (h.from === h.to ? day(h.from) : `${day(h.from)} – ${day(
 function extraLines(w, cc) {
   const lines = [], during = (h) => h.from <= w.end && h.to >= w.start;
   const home = homeSchool(year.year).filter(during);
-  if (home.length) lines.push(`<div class="extra">🎒 <b>Schoolvakantie:</b> ${home.map((h) => `${escape(h.name)} (${range(h)})`).join(", ")}</div>`);
+  if (home.length) lines.push(["backpack", `<b>Schoolvakantie:</b> ${home.map((h) => `${escape(h.name)} (${range(h)})`).join(", ")}`]);
   if (cc && cc !== "BE") {
     // per naam één keer; '(regio)' als die vakantie maar in een deel van het land valt
     const there = new Map();
     for (const h of schoolHolidays(cc, year.year).filter(during)) there.set(h.name, there.get(h.name) || h.nationwide);
     if (there.size) {
       const names = [...there].map(([n, all]) => `${escape(n)}${all ? "" : " (regio)"}`);
-      lines.push(`<div class="extra">🎒 <b>Schoolvakantie ${escape(countryName(cc))}:</b> ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` +${names.length - 3} meer` : ""}</div>`);
+      lines.push(["backpack", `<b>Schoolvakantie ${escape(countryName(cc))}:</b> ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` +${names.length - 3} meer` : ""}`]);
     }
   }
   const hol = destHolidays(cc, year.year).filter((h) => h.date >= w.start && h.date <= w.end);
   if (hol.length) {
-    lines.push(`<div class="extra">🌍 <b>${escape(countryName(cc))}:</b> ${hol.map((h) => `${day(h.date)} ${escape(h.name)}${h.regional ? " (regio)" : ""}`).join(", ")}</div>`);
+    lines.push(["globe", `<b>${escape(countryName(cc))}:</b> ${hol.map((h) => `${day(h.date)} ${escape(h.name)}${h.regional ? " (regio)" : ""}`).join(", ")}`]);
   }
   const ev = (agenda[year.year]?.events || []).filter((e) => e.from <= w.end && e.to >= w.start)
     .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
   if (ev.length) {
     const shown = ev.slice(0, 3).map((e) => `${day(e.from)} ${escape(e.title)}`).join(", ");
-    lines.push(`<div class="extra">📅 <b>Agenda:</b> ${shown}${ev.length > 3 ? ` +${ev.length - 3} meer` : ""}</div>`);
+    lines.push(["calendar", `<b>Agenda:</b> ${shown}${ev.length > 3 ? ` +${ev.length - 3} meer` : ""}`]);
   }
-  return lines.join("");
+  return lines; // [icoon, html]
 }
 
 async function readAgenda() {
@@ -597,6 +601,7 @@ function renderList(p) {
 }
 
 function card(p, v, w) {
+  // Dicht: wanneer, hoeveel en het rendement, plus iconen voor wat er nog speelt. Open (tik): de details en de kalender.
   const k = key(w), e = entryFor(p, w), q = v.people && mate(p);
   const people = q ? [[p, v.people[0], w.costs[0]], [q, v.people[1], w.costs[1]]] : [[p, year, w.cost]];
   const blocked = blockedDays(v, w), cc = e ? e.dest || "" : dests[kind] || "";
@@ -605,20 +610,23 @@ function card(p, v, w) {
   const shown = (r) => `<span class="ratio ${r >= 2 ? "good" : ""}">×${r.toFixed(1).replace(".", ",")}</span>`;
   const asks = people.map(([x, y, n]) => `<div class="request"><b>${q ? escape(x.name) : "Aanvragen"}:</b> ${!q ? "" : n
     ? `${n} verlofdag${n > 1 ? "en" : ""} · ${shown(length(w) / n)} · ` : ""}${n ? requestText(requestDays(y, w)) : "niets, al vrij"}</div>`).join("");
-  return `<article class="card ${e ? "in-plan" : ""} ${k === selected ? "selected" : ""}" data-key="${k}">
+  const open = k === selected, extra = extraLines(w, cc);
+  const marks = [...new Set([...(blocked.length ? ["triangle-alert"] : []), ...extra.map(([i]) => i)])];
+  const cost = q ? people.map(([x, , n]) => `${escape(x.name)} ${n}`).join(" · ") : `${w.cost} verlofdag${w.cost === 1 ? "" : "en"} ${shown(ratio(w))}`;
+  return `<article class="card ${e ? "in-plan" : ""} ${open ? "selected" : ""}" data-key="${k}">
     <div class="when">${day(w.start)} → ${day(w.end)}</div>
-    <button class="toggle" data-toggle="${k}">${e ? (q ? "✓ Samen in plan" : "✓ In plan") : q ? "+ Samen plannen" : "+ Plan"}</button>
-    <div><b>${length(w)} dagen ${q ? "samen vrij</b>" : `vrij</b> voor ${w.cost} verlofdag${w.cost > 1 ? "en" : ""} · ${shown(ratio(w))}`}</div>
-    ${asks}
-    ${blocked.length ? `<div class="warn">⚠ Bevat een geblokkeerde dag: ${requestText(blocked)}</div>` : ""}
-    <div class="names">${escape(labels)}</div>${extraLines(w, cc)}
+    <button class="toggle" data-toggle="${k}">${icon(e ? "check" : "plus")}${e ? "In plan" : "Plan"}</button>
+    <div class="sum">${length(w)} dagen ${q ? "samen " : ""}vrij · ${cost}${marks.length ? `<span class="marks">${marks.map(icon).join("")}</span>` : ""}</div>
+    ${!open ? "" : `<div class="details">${asks}
+    ${blocked.length ? `<div class="warn">${icon("triangle-alert")} Bevat een geblokkeerde dag: ${requestText(blocked)}</div>` : ""}
+    ${labels ? `<div class="names">${escape(labels)}</div>` : ""}${extra.map(([i, html]) => `<div class="extra">${icon(i)} ${html}</div>`).join("")}
     ${e && (e.adjusted || (e.q && !q)) ? `<div class="tags">${e.adjusted ? `<span class="tag">aangepast</span>` : ""}${e.q && !q ? `<span class="tag">samen met ${escape(e.q.name)}</span>` : ""}</div>` : ""}
-    ${e && kind === "mine" ? `<label class="dest">🌍 Bestemming <select data-dest="${k}">${destOptions(cc)}</select></label>
+    ${e && kind === "mine" ? `<label class="dest">${icon("globe")} Bestemming <select data-dest="${k}">${destOptions(cc)}</select></label>
       <div class="edit">
       <button data-adjust="${k}|start|1">+ dag ervoor</button><button data-adjust="${k}|start|-1">− eerste dag</button>
       <button data-adjust="${k}|end|-1">− laatste dag</button><button data-adjust="${k}|end|1">+ dag erna</button></div>` : ""}
-    ${k === selected ? `<div class="mini calendar">${months(w).map((m) => month(m, p, [w])).join("")}</div>` : ""}
-    ${k === selected && q ? `<div class="legend mini-legend">${[[p, q], [q, p]].map(([x, y]) => `<span><i class="sel ${dot(x, y)}"></i>${escape(x.name)} vraagt aan</span>`).join("")}</div>` : ""}
+    <div class="mini calendar">${months(w).map((m) => month(m, p, [w])).join("")}</div>
+    ${q ? `<div class="legend mini-legend">${[[p, q], [q, p]].map(([x, y]) => `<span><i class="sel ${dot(x, y)}"></i>${escape(x.name)} vraagt aan</span>`).join("")}</div>` : ""}</div>`}
   </article>`;
 }
 
@@ -829,6 +837,13 @@ $("dest").addEventListener("change", (e) => {
   render();
 });
 document.addEventListener("change", (e) => e.target.dataset.dest && setDest(e.target.dataset.dest, e.target.value));
+document.querySelectorAll("[data-icon]").forEach((e) => e.insertAdjacentHTML("afterbegin", icon(e.dataset.icon)));
+for (const [button, panel] of [["info-open", "hint"], ["filter-open", "filters"]]) {
+  $(button).addEventListener("click", () => {
+    $(panel).hidden = !$(panel).hidden;
+    $(button).setAttribute("aria-expanded", String(!$(panel).hidden));
+  });
+}
 document.querySelectorAll("[data-month]").forEach((b) => b.addEventListener("click", () => {
   pickMonth = Math.min(11, Math.max(0, pickMonth + +b.dataset.month));
   render();

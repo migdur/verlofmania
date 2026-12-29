@@ -37,10 +37,15 @@ h2 { margin-top: 8px; }
 }
 .primary { background: var(--accent); color: var(--accent-text); border: 0; text-align: center; font-weight: 600; }
 .danger { color: var(--danger) !important; }
-.summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
-.summary div { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
-.summary b { display: block; font-size: 1.4rem; }
-.summary span { color: var(--muted); font-size: .8rem; }
+/* Lucide-iconen (icons.js): dunne lijnen in de tekstkleur */
+.i { width: 1.15em; height: 1.15em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.22em; }
+.icon .i { width: 22px; height: 22px; vertical-align: middle; }
+.summary { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
+.summary summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 8px; }
+.summary summary::-webkit-details-marker { display: none; }
+.summary b { font-size: 1.6rem; line-height: 1.1; }
+.summary span, #s-more { color: var(--muted); }
+#s-more { margin: 6px 0 0; font-size: .9rem; }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
 .chips button {
   flex: none; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); cursor: pointer;
@@ -61,11 +66,25 @@ h2 { margin-top: 8px; }
 .card .when { font-weight: 600; }
 .card .names { color: var(--muted); font-size: .9rem; grid-column: 1 / -1; }
 .card .toggle {
-  grid-row: 1 / 3; grid-column: 2; align-self: center; padding: 8px 12px; border-radius: 8px;
+  grid-row: 1 / 3; grid-column: 2; align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 8px;
   border: 1px solid var(--link); background: none; color: var(--link); cursor: pointer; white-space: nowrap;
 }
 .card.in-plan .toggle { background: var(--accent); color: var(--accent-text); }
 .card .mini { grid-column: 1 / -1; margin-top: 8px; }
+.card .sum { color: var(--muted); }
+.card .marks { display: inline-flex; gap: 8px; margin-left: 10px; vertical-align: -.1em; }
+.card .details { grid-column: 1 / -1; display: grid; gap: 3px; margin-top: 8px; }
+.tools { display: flex; gap: 8px; margin-left: auto; }
+.tool {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: .9rem; cursor: pointer;
+}
+.tool[aria-expanded="true"] { background: var(--off); }
+.tool .dot { position: absolute; top: 3px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--plan); }
+.listbar .hint { flex-basis: 100%; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 16px; flex-basis: 100%; }
+.filters[hidden] { display: none; }
+.legend-fold summary { cursor: pointer; color: var(--muted); font-size: .85rem; margin-bottom: 8px; }
 .ratio { font-weight: 600; }
 .ratio.good { color: var(--good); }
 .total { padding: 8px 12px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -173,9 +192,10 @@ dialog::backdrop { background: #0007; }
 }
 [data-theme="leo"] .bar { background: var(--card); color: var(--text); box-shadow: var(--shadow); }
 [data-theme="leo"] .bar select { background: #f4f4f4; }
-[data-theme="leo"] .summary div, [data-theme="leo"] .card, [data-theme="leo"] .info, [data-theme="leo"] .menu button,
+[data-theme="leo"] .summary, [data-theme="leo"] .card, [data-theme="leo"] .info, [data-theme="leo"] .menu button,
 [data-theme="leo"] .menu .button, [data-theme="leo"] .secondary { border: 0; border-radius: 18px; box-shadow: var(--shadow); }
-[data-theme="leo"] .summary b { font-size: 1.9rem; line-height: 1.1; }
+[data-theme="leo"] .summary { padding: 14px 18px; }
+[data-theme="leo"] .summary b { font-size: 2rem; }
 [data-theme="leo"] .card { padding: 14px 16px; }
 [data-theme="leo"] .card.selected { outline: 2px solid var(--text); }
 [data-theme="leo"] .card .toggle, [data-theme="leo"] .total button, [data-theme="leo"] .primary {
@@ -184,7 +204,7 @@ dialog::backdrop { background: #0007; }
 [data-theme="leo"] .card.in-plan .toggle { background: var(--plan); }
 /* rendement zoals het snelheidsvak: groot getal in een bleekgroen blok */
 [data-theme="leo"] .ratio.good { background: var(--free); padding: 1px 8px; border-radius: 8px; font-size: 1.05rem; }
-[data-theme="leo"] .chips button, [data-theme="leo"] .samen, [data-theme="leo"] .pick-bar button, [data-theme="leo"] .card .edit button {
+[data-theme="leo"] .chips button, [data-theme="leo"] .samen, [data-theme="leo"] .tool, [data-theme="leo"] .pick-bar button, [data-theme="leo"] .card .edit button {
   border: 0; border-radius: 999px; background: var(--card); box-shadow: var(--shadow);
 }
 [data-theme="leo"] .chips { padding: 4px 2px 8px; }
@@ -204,3 +224,4 @@ dialog::backdrop { background: #0007; }
 [data-theme="leo"] .status.over { color: var(--danger); }
 [data-theme="leo"] dialog { background: #f6f6f6; border-radius: 22px; }
 [data-theme="leo"] .toast { border-radius: 14px; background: var(--text); }
+[data-theme="leo"] .tool[aria-expanded="true"] { background: var(--off); }
