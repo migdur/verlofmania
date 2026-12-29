@@ -1,7 +1,7 @@
 // Offline: de app zelf uit de cache, nieuwe versie bij de volgende start. Verhoog VERSION bij elke wijziging.
-const VERSION = "verlofmania-21";
+const VERSION = "verlofmania-22";
 const FILES = ["./", "index.html", "style.css", "app.js", "plan.js", "drive.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
-  "vendor/exceljs.min.js", "sjabloon-2027.xlsx"];
+  "icons.js", "vendor/exceljs.min.js", "sjabloon-2027.xlsx"];
 
 self.addEventListener("install", (e) => e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(
