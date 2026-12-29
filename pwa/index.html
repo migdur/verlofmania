@@ -10,7 +10,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="style.css">
-  <script>try { const t = localStorage.getItem("verlofmania-thema"); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+  <script>{ let t = "leo"; try { t = localStorage.getItem("verlofmania-thema") ?? "leo"; } catch {} if (t !== "auto") document.documentElement.dataset.theme = t; if (t === "leo") document.querySelector("meta[name=theme-color]").content = "#ffffff"; }</script>
 </head>
 <body>
   <header class="bar">
@@ -90,9 +90,10 @@
     <form method="dialog" class="menu">
       <label class="theme">Thema
         <select id="theme">
-          <option value="">Automatisch (zoals je telefoon)</option>
+          <option value="auto">Automatisch (zoals je telefoon)</option>
           <option value="light">Licht</option>
           <option value="dark">Donker</option>
+          <option value="leo">Leo</option>
         </select>
       </label>
       <button type="button" data-act="sync" data-needs-drive>Synchroniseren met Google Drive</button>

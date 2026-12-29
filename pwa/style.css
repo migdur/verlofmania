@@ -3,9 +3,9 @@
   --accent: #1f5fbf; --accent-text: #ffffff; --free: #2e9e4f; --imposed: #e8892b; --off: #e3e7ee;
   --plan: #1f5fbf; --sel: #ffd700; --good: #1d7f3c; --danger: #c62828; --link: #1f5fbf;
 }
-/* donker: volgt de telefoon, tenzij in het menu Licht of Donker gekozen is (data-theme op <html>) */
+/* donker: volgt de telefoon, tenzij in het menu Licht, Donker of Leo gekozen is (data-theme op <html>) */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme="light"]):not([data-theme="leo"]) {
     --bg: #12161d; --card: #1b212b; --text: #e6eaf0; --muted: #9aa5b5; --line: #2c3442;
     --off: #2a313c; --good: #5bd17f; --link: #8ab4ff;
   }
@@ -163,3 +163,44 @@ dialog::backdrop { background: #0007; }
 .e-day input:nth-of-type(3) { order: 3; grid-column: span 2; }
 .edit .e-del { order: 1; width: auto; padding: 4px 12px; text-align: center; }
 #edit { max-height: 90vh; }
+
+/* ---- thema Leo: zwevende witte kaarten op kaartgrijs, zwarte pillen, bleekgroen voor wat goed is (tinten uit de navigatie-app) */
+:root[data-theme="leo"] {
+  --bg: #f5f0ef; --card: #ffffff; --text: #12171c; --muted: #6f7378; --line: #ebe7e3;
+  --accent: #12171c; --accent-text: #ffffff; --free: #caf7c4; --imposed: #53595f; --off: #ebe7e3;
+  --plan: #7e51f2; --sel: #12171c; --good: #12171c; --danger: #ba0916; --link: #12171c;
+  --shadow: 0 2px 12px rgba(18, 23, 28, .10);
+}
+[data-theme="leo"] .bar { background: var(--card); color: var(--text); box-shadow: var(--shadow); }
+[data-theme="leo"] .bar select { background: #f4f4f4; }
+[data-theme="leo"] .summary div, [data-theme="leo"] .card, [data-theme="leo"] .info, [data-theme="leo"] .menu button,
+[data-theme="leo"] .menu .button, [data-theme="leo"] .secondary { border: 0; border-radius: 18px; box-shadow: var(--shadow); }
+[data-theme="leo"] .summary b { font-size: 1.9rem; line-height: 1.1; }
+[data-theme="leo"] .card { padding: 14px 16px; }
+[data-theme="leo"] .card.selected { outline: 2px solid var(--text); }
+[data-theme="leo"] .card .toggle, [data-theme="leo"] .total button, [data-theme="leo"] .primary {
+  border: 0; border-radius: 999px; background: var(--accent); color: var(--accent-text); padding: 10px 16px; font-weight: 600;
+}
+[data-theme="leo"] .card.in-plan .toggle { background: var(--plan); }
+/* rendement zoals het snelheidsvak: groot getal in een bleekgroen blok */
+[data-theme="leo"] .ratio.good { background: var(--free); padding: 1px 8px; border-radius: 8px; font-size: 1.05rem; }
+[data-theme="leo"] .chips button, [data-theme="leo"] .samen, [data-theme="leo"] .pick-bar button, [data-theme="leo"] .card .edit button {
+  border: 0; border-radius: 999px; background: var(--card); box-shadow: var(--shadow);
+}
+[data-theme="leo"] .chips { padding: 4px 2px 8px; }
+[data-theme="leo"] .chips button.own { box-shadow: inset 0 0 0 2px var(--text), var(--shadow); color: var(--text); }
+[data-theme="leo"] .chips button[aria-pressed="true"], [data-theme="leo"] .samen[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+[data-theme="leo"] .samen { border: 1px dashed var(--muted); }
+[data-theme="leo"] .grid .d { border-radius: 8px; }
+[data-theme="leo"] .free { color: var(--text); }
+[data-theme="leo"] .sel { color: #ffffff; } /* de gekozen periode is zwart, zoals de route */
+[data-theme="leo"] .legend i.ask { color: #ffffff; }
+/* geblokkeerd: een rode ring zoals een verkeersbord */
+[data-theme="leo"] .d.blocked, [data-theme="leo"] .legend i.blocked { background-image: none; box-shadow: inset 0 0 0 2px var(--danger); }
+[data-theme="leo"] .status {
+  background: var(--card); color: var(--text); border-radius: 18px 18px 0 0; box-shadow: 0 -2px 12px rgba(18, 23, 28, .12); padding-top: 18px; font-weight: 600;
+}
+[data-theme="leo"] .status::before { content: ""; position: absolute; top: 6px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: #c0c0c0; }
+[data-theme="leo"] .status.over { color: var(--danger); }
+[data-theme="leo"] dialog { background: #f6f6f6; border-radius: 22px; }
+[data-theme="leo"] .toast { border-radius: 14px; background: var(--text); }
